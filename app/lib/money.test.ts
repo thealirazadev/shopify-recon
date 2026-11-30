@@ -50,6 +50,21 @@ describe("parseMoney", () => {
     expect(() => parseMoney("10.001", "USD")).toThrow(InvalidAmountError);
     expect(() => parseMoney("10.1", "JPY")).toThrow(InvalidAmountError);
     expect(() => parseMoney("1.2345", "BHD")).toThrow(InvalidAmountError);
+    expect(() => parseMoney("1500.01", "JPY")).toThrow(InvalidAmountError);
+    expect(() => parseMoney("10.0010", "USD")).toThrow(InvalidAmountError);
+  });
+
+  it("accepts zero fraction digits past the exponent, as Shopify sends them", () => {
+    // Shopify's Decimal always carries a fraction digit, including for JPY.
+    expect(parseMoney("1500.0", "JPY")).toBe(1500n);
+    expect(parseMoney("-41.0", "KRW")).toBe(-41n);
+    expect(parseMoney("0.0", "JPY")).toBe(0n);
+    expect(parseMoney("10.500", "USD")).toBe(1050n);
+    expect(parseMoney("1.2340", "BHD")).toBe(1234n);
+  });
+
+  it("round-trips a Shopify zero-decimal amount to its canonical form", () => {
+    expect(formatMoney(parseMoney("1500.0", "JPY"), "JPY")).toBe("1500");
   });
 
   it("throws on an unknown currency", () => {

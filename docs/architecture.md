@@ -143,8 +143,9 @@ immediately. Manual "Sync now" uses the same claim path.
 - All amounts are integer minor units (8-byte `BigInt` columns); no floats in the money path.
 - Shopify returns decimal strings (`MoneyV2.amount`). `lib/money.ts` parses them with integer
   string math against an ISO 4217 exponent table (2 for most currencies, 0 for JPY/KRW, 3 for
-  BHD/KWD/OMR/JOD/TND). A fraction longer than the currency's exponent, or an unknown currency
-  code, is a hard error: the sync run fails loudly rather than storing silently wrong money.
+  BHD/KWD/OMR/JOD/TND). Trailing zero digits past the exponent are dropped (Shopify sends
+  `"1500.0"` for JPY); a nonzero digit past the exponent, or an unknown currency code, is a hard
+  error: the sync run fails loudly rather than storing silently wrong money.
 - Formatting back to decimal strings is the exact inverse, done only at the UI/CSV edge, and
   aggregation helpers take `(currency, values)` and throw on mixed currencies.
 
