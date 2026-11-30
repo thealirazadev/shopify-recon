@@ -27,7 +27,7 @@ the sync engine, the matching pipeline, money and timezone handling, and the inv
 ## Decision: per-payout balance transaction fetch, not a global stream
 
 Balance transactions are fetched per payout (the `shopifyPaymentsAccount.balanceTransactions`
-connection filtered by `payout_id:<legacy id>`), not by paging one global transaction stream.
+connection filtered by `payments_transfer_id:<legacy id>`), not by paging one global transaction stream.
 
 - The core assertion is per-payout completeness: computed net equals deposited net. A
   per-payout fetch makes "this payout's transaction set is fully synced" a local, checkable
@@ -277,7 +277,7 @@ Indexes: `(shop, status)`, `(shop, startedAt)`.
 |---|---|---|
 | shop | string | unique with shopifyGid |
 | shopifyGid | string | gid://shopify/ShopifyPaymentsPayout/123 |
-| legacyId | string | numeric tail of the gid; used in `payout_id:` query filters |
+| legacyId | string | numeric tail of the gid; used in `payments_transfer_id:` query filters |
 | status | string | `scheduled` \| `in_transit` \| `paid` \| `failed` \| `canceled` |
 | currency / netMinor | string / bigint | reported deposit amount in payout currency |
 | issuedAt / payoutDate | datetime / string | UTC instant; YYYY-MM-DD in the shop timezone |
