@@ -154,8 +154,9 @@ Payout period boundaries are calendar dates in the shop's timezone, not UTC. `is
 stored UTC instant; `payoutDate` (`YYYY-MM-DD`) is derived at sync time from `issuedAt` in the
 shop's IANA timezone (via `Intl.DateTimeFormat`, no timezone library) and is what the list,
 filters, and CSV period boundaries use; date-range export inputs are shop-local dates against
-it. A shop timezone change is detected at sync start and logged; existing `payoutDate` values
-are recomputed only by a full re-sync.
+it. A shop timezone change is detected at sync start and logged, and every stored
+`payoutDate` is re-derived from its `issuedAt` in the new zone before the run continues (no
+Admin API calls; only rows whose date moves are written).
 
 ## Failure modes
 
