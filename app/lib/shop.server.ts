@@ -91,11 +91,58 @@ export async function ensureShopSettings(client: ThrottledClient, shop: string):
   }
 }
 
+/** Payouts re-dated per batch after a timezone change. */
+export const PAYOUT_REDATE_BATCH = 500;
+
+/**
+ * Re-derives every stored payoutDate in `ianaTimezone`. The date is a pure
+ * function of the stored issuedAt instant and the zone, so no Admin API call
+ * is needed; only rows whose date actually moves are written. Returns how many
+ * payouts changed date.
+ */
+export async function redatePayouts(shop: string, ianaTimezone: string): Promise<number> {
+  let after: string | null = null;
+  let changed = 0;
+
+  for (;;) {
+    const batch: { id: string; issuedAt: Date; payoutDate: string }[] = await db.payout.findMany({
+      where: { shop, ...(after ? { id: { gt: after } } : {}) },
+      orderBy: { id: "asc" },
+      take: PAYOUT_REDATE_BATCH,
+      select: { id: true, issuedAt: true, payoutDate: true },
+    });
+
+    if (batch.length === 0) {
+      return changed;
+    }
+
+    const moves = batch
+      .map((payout) => ({
+        id: payout.id,
+        from: payout.payoutDate,
+        to: payoutDate(payout.issuedAt, ianaTimezone),
+      }))
+      .filter((move) => move.from !== move.to);
+
+    if (moves.length > 0) {
+      await db.$transaction(async (tx) => {
+        for (const move of moves) {
+          await tx.payout.update({ where: { id: move.id }, data: { payoutDate: move.to } });
+        }
+      });
+    }
+
+    changed += moves.length;
+    after = batch[batch.length - 1].id;
+  }
+}
+
 /**
  * Shop settings for a sync run, re-checked against Shopify first. A currency
- * or timezone change is logged loudly: stored payoutDate values were derived
- * in the old zone and only a full re-sync recomputes them. Unlike the
- * bootstrap path this throws, because a run that cannot read the shop's
+ * or timezone change is logged loudly. On a timezone change every stored
+ * payoutDate is re-derived in the new zone before the run continues, so the
+ * list, filters, and export periods never mix dates from two zones. Unlike
+ * the bootstrap path this throws, because a run that cannot read the shop's
  * currency must fail rather than guess.
  */
 export async function loadShopSettings(client: ThrottledClient, shop: string) {
@@ -119,6 +166,18 @@ export async function loadShopSettings(client: ThrottledClient, shop: string) {
     fromTimezone: existing.ianaTimezone,
     toTimezone: identity.ianaTimezone,
   });
+
+  // Re-date before the new zone is stored: if this is interrupted, the next
+  // run still sees the old zone, detects the change again, and finishes it.
+  if (existing.ianaTimezone !== identity.ianaTimezone) {
+    const redated = await redatePayouts(shop, identity.ianaTimezone);
+
+    logger.info("shop.payouts_redated", {
+      shop,
+      timezone: identity.ianaTimezone,
+      payouts: redated,
+    });
+  }
 
   return db.shop.update({
     where: { shop },
