@@ -6,8 +6,10 @@ Every amount is a `BigInt` count of minor units from sync to storage. `parseMone
 `app/lib/money.ts` is the only place a Shopify decimal string is parsed, and it uses string
 arithmetic against an ISO 4217 exponent table, never a float. The table is an explicit
 allowlist covering exponents 0, 2, 3, and 4, so an unknown currency is an error rather than a
-guessed exponent of 2, and a fraction longer than the currency allows (for example `10.001` USD)
-throws instead of rounding. Combining amounts in different currencies throws as well. A
+guessed exponent of 2, and a nonzero digit past what the currency allows (for example `10.001`
+USD) throws instead of rounding. Zero digits past the exponent are dropped, because Shopify's
+Decimal always carries a fraction digit: a JPY amount arrives as `1500.0`, and rejecting that
+would fail every sync for a zero-decimal shop. Combining amounts in different currencies throws as well. A
 reconciliation tool that is quietly one minor unit off is worse than one that stops, so a bad
 amount fails the sync run. The exponent lists are stored as space-delimited strings because a
 180-entry array formatted one code per line would bury the module's logic.

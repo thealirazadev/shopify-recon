@@ -81,8 +81,11 @@ export function currencyExponent(currency: string): number {
 }
 
 /**
- * Parse a Shopify decimal string into minor units. A fraction longer than the
- * currency's exponent throws rather than rounding.
+ * Parse a Shopify decimal string into minor units. Shopify serializes Decimal
+ * with at least one fraction digit, so a zero-decimal currency arrives as
+ * "1500.0" JPY: fraction digits past the currency's exponent are accepted when
+ * they are all zero, because dropping them loses nothing. A nonzero digit past
+ * the exponent throws rather than rounding.
  */
 export function parseMoney(amount: string, currency: string): bigint {
   const exponent = currencyExponent(currency);
@@ -92,14 +95,17 @@ export function parseMoney(amount: string, currency: string): bigint {
     throw new InvalidAmountError(amount, "expected a plain decimal number");
   }
 
-  const [, sign, whole, fraction = ""] = match;
+  const [, sign, whole, rawFraction = ""] = match;
+  const excess = rawFraction.slice(exponent);
 
-  if (fraction.length > exponent) {
+  if (/[1-9]/.test(excess)) {
     throw new InvalidAmountError(
       amount,
       `${currency} allows at most ${exponent} fraction digit(s)`,
     );
   }
+
+  const fraction = rawFraction.slice(0, exponent);
 
   const digits = whole + fraction.padEnd(exponent, "0");
   const value = BigInt(digits);
