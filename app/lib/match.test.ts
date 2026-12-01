@@ -117,6 +117,41 @@ describe("matchTransaction: charges", () => {
     expect(result.matchState).toBe("partial");
     expect(result.matchReason).toBe("currency_mismatch");
   });
+
+  it("matches a charge whose source is a capture", () => {
+    const capture: CounterpartTransaction = { ...sale, id: "otx-capture", kind: "capture" };
+
+    expect(matchTransaction(charge(), sources([[SALE_GID, capture]]))).toEqual({
+      matchState: "matched",
+      matchTargetType: "order_transaction",
+      matchTargetId: "otx-capture",
+      matchReason: null,
+    });
+  });
+
+  it("does not link a charge to a source that did not collect money", () => {
+    for (const kind of ["authorization", "void", "refund", "change"]) {
+      // Same currency and amount as the line: only the kind is wrong.
+      const counterpart: CounterpartTransaction = { ...sale, id: `otx-${kind}`, kind };
+
+      expect(matchTransaction(charge(), sources([[SALE_GID, counterpart]]))).toEqual({
+        matchState: "partial",
+        matchTargetType: "order_transaction",
+        matchTargetId: null,
+        matchReason: "kind_mismatch",
+      });
+    }
+  });
+
+  it("reports the wrong kind before comparing currency or amount", () => {
+    const authorization: CounterpartTransaction = { ...sale, kind: "authorization" };
+    const result = matchTransaction(
+      charge({ currency: "EUR", amountMinor: 1n }),
+      sources([[SALE_GID, authorization]]),
+    );
+
+    expect(result.matchReason).toBe("kind_mismatch");
+  });
 });
 
 describe("matchTransaction: refunds", () => {
@@ -177,17 +212,23 @@ describe("matchTransaction: refunds", () => {
     });
   });
 
-  it("marks a refund partial when its source is missing or is not a refund", () => {
-    const missing = {
+  it("marks a refund partial when the mirror does not have its source", () => {
+    expect(matchTransaction(refundLine(), sources([]))).toEqual({
       matchState: "partial",
       matchTargetType: "refund",
       matchTargetId: null,
       matchReason: "source_missing",
-    };
+    });
+  });
 
-    expect(matchTransaction(refundLine(), sources([]))).toEqual(missing);
+  it("marks a refund partial with kind_mismatch when its source is not a refund", () => {
     expect(matchTransaction(refundLine({ sourceOrderTransactionId: SALE_GID }), sources())).toEqual(
-      missing,
+      {
+        matchState: "partial",
+        matchTargetType: "refund",
+        matchTargetId: null,
+        matchReason: "kind_mismatch",
+      },
     );
   });
 
