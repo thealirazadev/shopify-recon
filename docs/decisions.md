@@ -81,7 +81,12 @@ registering a wrong topic string cannot break the registration of the topics tha
 Every Admin GraphQL call, including the shop bootstrap, goes through the client in
 `app/sync/throttle.server.ts`. It paces calls from the `extensions.cost` feedback, retries a
 `THROTTLED` response once, and fails the run on a second throttle or any other GraphQL error,
-leaving both cursor watermarks unchanged. The app requests only `read_orders` and
+leaving both cursor watermarks unchanged. Transport failures (network, a 30 second timeout,
+HTTP 429 and 5xx) get three attempts with doubling delays, honoring `Retry-After`; an
+authentication or other 4xx error fails at once. The Shopify library throws on a response with
+GraphQL errors instead of returning it, so `adminExecutor` converts that error back into the
+response body; otherwise a throttle would look like a network failure, be retried after a fixed
+delay that ignores the cost feedback, and a rejected query would be retried blindly. The app requests only `read_orders` and
 `read_shopify_payments_payouts` and contains no mutations.
 
 ## 9. Bounded work per run

@@ -26,8 +26,9 @@ export function apiError(code: ErrorCode, message: string, requestId: string): A
 
 /**
  * A Shopify Admin API call that could not be completed. `retryable` marks the
- * transport-level failures (network, unreadable body) the client retries once
- * before giving up; a rejected query is never retried blindly.
+ * transport-level failures (network, timeout, unreadable body, HTTP 429 and
+ * 5xx) the client retries with backoff before giving up; a rejected query is
+ * never retried blindly. `retryAfterMs` carries a server-requested wait.
  */
 export class UpstreamError extends Error {
   readonly code: ErrorCode = "UPSTREAM_ERROR";
@@ -35,6 +36,7 @@ export class UpstreamError extends Error {
   constructor(
     message: string,
     readonly retryable = false,
+    readonly retryAfterMs: number | null = null,
   ) {
     super(message);
     this.name = "UpstreamError";

@@ -140,7 +140,10 @@ leaves the stamp null, so the next run refetches that payout from page one.
 tracks `throttleStatus.currentlyAvailable` and `restoreRate` per shop, estimates the next
 call's cost from the last actual cost of the same operation (default 50 points until observed),
 and sleeps `(needed - available) / restoreRate` seconds when short. A `THROTTLED` error retries
-once after the computed wait, then fails the run. Same pattern as `shopify-bulk-editor`.
+once after the computed wait, then fails the run. Same pattern as `shopify-bulk-editor`. The
+Shopify library throws when a 200 response carries GraphQL errors; the admin executor hands that
+body back to the client, so a throttle is paced from its cost extension and a rejected query is
+not retried. Each request is aborted after 30 seconds.
 
 **Freshness.** An in-process poller singleton (module-level, guarded against Vite HMR
 re-instantiation like the Prisma client) starting a run per shop every `RECON_POLL_MINUTES`
@@ -171,7 +174,7 @@ are recomputed only by a full re-sync.
 
 | Failure | Handling |
 | --- | --- |
-| Shopify 5xx / network error mid-page | Retry the page once; then fail the run with the error on `SyncRun`. Cursors hold at the last committed page; the next trigger resumes. |
+| Shopify 5xx / 429 / network error / timeout mid-page | Retry the page up to twice more with exponential backoff (1 s, then 2 s, or the 429's `Retry-After` when longer); then fail the run with the error on `SyncRun`. Cursors hold at the last committed page; the next trigger resumes. A 4xx other than 429 fails at once. |
 | Process crash mid-run | Heartbeat goes stale; the next claimant marks the run `superseded` and starts fresh; upserts absorb re-read pages; a payout with `transactionsSyncedAt` null refetches from page one. |
 | Webhook missed, delayed, or duplicated | Poller converges within `RECON_POLL_MINUTES`; the claim path collapses concurrent triggers; upserts are no-ops. |
 | Unknown currency code | Run fails with a named error; no guessed exponent, no wrong money. |

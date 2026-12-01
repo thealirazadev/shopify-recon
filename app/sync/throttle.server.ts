@@ -11,7 +11,8 @@ import { logger } from "~/lib/logger.server";
 // what the call cost and how much of the leaky bucket is left. The client
 // remembers the last actual cost of each named operation, sleeps before a call
 // that the remaining budget cannot cover, and retries a rejected call once
-// after the computed wait.
+// after the computed wait. Transport failures (network, timeout, HTTP 429 and
+// 5xx) are retried with exponential backoff; anything else fails the call.
 
 export interface ThrottleStatus {
   maximumAvailable: number;
@@ -54,6 +55,96 @@ export const MAX_SLEEP_MS = 60_000;
 
 /** Wait before retrying a transport failure that carried no cost information. */
 export const RETRY_DELAY_MS = 1_000;
+
+/** Attempts per request when the transport keeps failing; the delay doubles each time. */
+export const MAX_TRANSPORT_ATTEMPTS = 3;
+
+/**
+ * Longest a single Admin API request may run. Without it a hung connection
+ * would hold the run, and the shop's sync slot, until the process restarts.
+ */
+export const REQUEST_TIMEOUT_MS = 30_000;
+
+/** Delay before retry number `failures` (1-based), honoring a server-requested wait. */
+export function backoffMs(failures: number, retryAfterMs: number | null = null): number {
+  const exponential = RETRY_DELAY_MS * 2 ** Math.max(0, failures - 1);
+
+  return Math.min(Math.max(exponential, retryAfterMs ?? 0), MAX_SLEEP_MS);
+}
+
+export interface TransportFailure {
+  readonly retryable: boolean;
+  readonly status: number | null;
+  readonly retryAfterMs: number | null;
+}
+
+/**
+ * How a thrown executor error should be treated. The Shopify client throws
+ * HttpResponseError subclasses carrying `response.code` (and `retryAfter` in
+ * seconds on a 429); anything without a status is a network failure, a
+ * timeout, or an unreadable body. A 4xx other than 429 is an authentication or
+ * request problem that a retry cannot fix.
+ */
+export function classifyTransportError(error: unknown): TransportFailure {
+  // authenticate.admin turns an expired session into a thrown Response (a
+  // redirect or a 401) for Remix to return; retrying cannot change that.
+  if (error instanceof Response) {
+    return { retryable: false, status: error.status, retryAfterMs: null };
+  }
+
+  const response =
+    error && typeof error === "object" && "response" in error
+      ? (error as { response?: { code?: unknown; retryAfter?: unknown } }).response
+      : undefined;
+  const status = typeof response?.code === "number" ? response.code : null;
+  const retryAfter = response?.retryAfter;
+  const retryAfterMs =
+    typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter > 0
+      ? Math.ceil(retryAfter * 1000)
+      : null;
+
+  if (status === null || status === 429 || status >= 500) {
+    return { retryable: true, status, retryAfterMs };
+  }
+
+  return { retryable: false, status, retryAfterMs: null };
+}
+
+/**
+ * The response body carried by the error the Shopify client throws when a 200
+ * response holds GraphQL errors (GraphqlQueryError). Its errors sit under
+ * `errors.graphQLErrors`; they are lifted back into the plain GraphQL shape so
+ * a THROTTLED response, and the cost extension that says how long to wait,
+ * reach the pacing logic instead of looking like a network failure.
+ */
+export function graphqlErrorBody(error: unknown): GraphqlBody<unknown> | null {
+  if (!error || typeof error !== "object" || !("body" in error)) {
+    return null;
+  }
+
+  const body = (error as { body?: unknown }).body;
+
+  if (!body || typeof body !== "object") {
+    return null;
+  }
+
+  const { data, errors, extensions } = body as {
+    data?: unknown;
+    errors?: { graphQLErrors?: unknown };
+    extensions?: GraphqlBody<unknown>["extensions"];
+  };
+  const graphQLErrors = errors?.graphQLErrors;
+
+  if (!Array.isArray(graphQLErrors) || graphQLErrors.length === 0) {
+    return null;
+  }
+
+  return {
+    ...(data === undefined || data === null ? {} : { data }),
+    errors: graphQLErrors as NonNullable<GraphqlBody<unknown>["errors"]>,
+    ...(extensions ? { extensions } : {}),
+  };
+}
 
 /**
  * Milliseconds to wait until `needed` cost points are available again. Pure:
@@ -100,12 +191,33 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Adapts the Shopify Remix admin context to the executor the client drives. */
-export function adminExecutor(admin: AdminApiContext): GraphqlExecutor {
+/**
+ * Adapts the Shopify Remix admin context to the executor the client drives.
+ * The library throws on a response that carries GraphQL errors; that body is
+ * returned instead, so throttling and rejected queries are handled the same
+ * way whichever executor is in use. Every request is bounded by a timeout.
+ */
+export function adminExecutor(
+  admin: Pick<AdminApiContext, "graphql">,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): GraphqlExecutor {
   return async (query, variables) => {
-    const response = await admin.graphql(query, { variables });
+    try {
+      const response = await admin.graphql(query, {
+        variables,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
 
-    return response.json();
+      return await response.json();
+    } catch (error) {
+      const body = graphqlErrorBody(error);
+
+      if (body) {
+        return body;
+      }
+
+      throw error;
+    }
   };
 }
 
@@ -153,9 +265,13 @@ export function createThrottledClient(
     try {
       raw = await execute(query, variables);
     } catch (error) {
+      const failure = classifyTransportError(error);
+      const message = error instanceof Error ? error.message : String(error);
+
       throw new UpstreamError(
-        `Shopify request ${operation} failed: ${error instanceof Error ? error.message : String(error)}`,
-        true,
+        `Shopify request ${operation} failed${failure.status ? ` (HTTP ${failure.status})` : ""}: ${message.slice(0, 300)}`,
+        failure.retryable,
+        failure.retryAfterMs,
       );
     }
 
@@ -182,14 +298,33 @@ export function createThrottledClient(
     query: string,
     variables?: Record<string, unknown>,
   ): Promise<T> {
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    let transportFailures = 0;
+    let throttles = 0;
+
+    for (;;) {
       let body: GraphqlBody<T>;
 
       try {
         body = await callOnce<T>(operation, query, variables);
       } catch (error) {
-        if (attempt === 1 && error instanceof UpstreamError && error.retryable) {
-          await sleep(RETRY_DELAY_MS);
+        if (
+          error instanceof UpstreamError &&
+          error.retryable &&
+          transportFailures + 1 < MAX_TRANSPORT_ATTEMPTS
+        ) {
+          transportFailures += 1;
+
+          const waitMs = backoffMs(transportFailures, error.retryAfterMs);
+
+          logger.warn("sync.retrying", {
+            shop,
+            runId,
+            operation,
+            attempt: transportFailures + 1,
+            waitMs,
+            error: error.message,
+          });
+          await sleep(waitMs);
           continue;
         }
 
@@ -197,7 +332,9 @@ export function createThrottledClient(
       }
 
       if (isThrottled(body)) {
-        if (attempt === 2) {
+        throttles += 1;
+
+        if (throttles > 1) {
           throw new UpstreamError(
             `Shopify throttled ${operation} twice; the next run resumes from the last committed page.`,
           );
@@ -209,6 +346,13 @@ export function createThrottledClient(
 
         logger.warn("sync.throttled", { shop, runId, operation, reason: "rejected", waitMs });
         await sleep(waitMs);
+
+        // Credit the wait to the budget, or the retry would sleep for the
+        // same deficit a second time before it is sent.
+        if (status) {
+          status = restored(status, waitMs);
+        }
+
         continue;
       }
 
@@ -222,8 +366,6 @@ export function createThrottledClient(
 
       return body.data;
     }
-
-    throw new UpstreamError(`Shopify request ${operation} exhausted its retries`);
   }
 
   return { request };
