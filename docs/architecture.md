@@ -53,13 +53,17 @@ records an explicit reason why it could not.
 
 | Type | Resolution | Matched when |
 | --- | --- | --- |
-| `charge` | `sourceOrderTransactionId` -> local `OrderTransaction.shopifyGid` | Counterpart exists, currency equal, `amountMinor` equal |
+| `charge` | `sourceOrderTransactionId` -> local `OrderTransaction.shopifyGid` of kind `sale` or `capture` | Counterpart exists, currency equal, `amountMinor` equal |
 | `refund` | `sourceOrderTransactionId` -> local `OrderTransaction` of kind `refund`; its order links the `Refund` row | Same, comparing absolute amounts |
 | `adjustment`, `dispute`, `reserve`, `transfer`, any other | Self-describing; categorized as an adjustment line | Always `matched`, `matchTargetType: "adjustment"` |
 
 **States.** `matched` (link resolved, amounts agree), `partial` (counterpart row missing
-locally or amounts/currency disagree; `matchReason` is `source_missing`, `amount_mismatch`, or
-`currency_mismatch`), `unmatched` (no source identifier at all; `matchReason: "no_source"`).
+locally, of the wrong kind, or amounts/currency disagree; `matchReason` is `source_missing`,
+`kind_mismatch`, `amount_mismatch`, or `currency_mismatch`), `unmatched` (no source identifier
+at all; `matchReason: "no_source"`). `kind_mismatch` means the source resolved to a row of a kind
+that cannot be the line's counterpart (a charge pointing at an authorization, void or refund; a
+refund pointing at anything but a refund); the row is not linked, and kind is checked before
+currency and amount, since a coincidentally equal amount on the wrong kind proves nothing.
 A charge in `partial` with `source_missing` triggers a targeted order fetch on the next sync
 (bounded at 25 per run); if the order still cannot be fetched it stays `partial`.
 
@@ -304,7 +308,7 @@ Indexes: unique `(shop, shopifyGid)`; `(shop, payoutDate)`, `(shop, reconStatus)
 | associatedOrderGid | string, nullable | |
 | matchState | string, default `unmatched` | `matched` \| `partial` \| `unmatched`; `(shop, matchState)` indexed |
 | matchTargetType / matchTargetId | string, nullable | `order_transaction` \| `refund` \| `adjustment`; local counterpart row id |
-| matchReason | string, nullable | `source_missing` \| `amount_mismatch` \| `currency_mismatch` \| `no_source` |
+| matchReason | string, nullable | `source_missing` \| `kind_mismatch` \| `amount_mismatch` \| `currency_mismatch` \| `no_source` |
 
 ### Order
 `shop` + `shopifyGid` (unique together), `name` (e.g. #1001), `currency`, `totalMinor`

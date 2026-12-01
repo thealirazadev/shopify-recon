@@ -118,7 +118,7 @@ fee stores `0`.
 
 The matcher in `app/lib/match.ts` is a pure staged pipeline, not a scoring heuristic: every
 balance transaction leaves it in exactly one of `matched`, `partial`, or `unmatched`, with a
-stated reason (`source_missing`, `amount_mismatch`, `currency_mismatch`, `no_source`) for the
+stated reason (`source_missing`, `kind_mismatch`, `amount_mismatch`, `currency_mismatch`, `no_source`) for the
 last two, and the same input always produces the same output. Any type other than `charge` or
 `refund` is treated as a self-describing adjustment, so a type Shopify adds later cannot fall
 through. `app/lib/rollup.ts` asserts each payout's computed net against the deposited amount and

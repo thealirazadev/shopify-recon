@@ -133,7 +133,7 @@ model BalanceTransaction {
   matchState               String   @default("unmatched") // matched | partial | unmatched
   matchTargetType          String? // order_transaction | refund | adjustment
   matchTargetId            String?
-  matchReason              String? // source_missing | amount_mismatch | currency_mismatch | no_source
+  matchReason              String? // source_missing | kind_mismatch | amount_mismatch | currency_mismatch | no_source
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
 

@@ -11,7 +11,8 @@ export type MatchState = "matched" | "partial" | "unmatched";
 
 export type MatchTargetType = "order_transaction" | "refund" | "adjustment";
 
-export type MatchReason = "source_missing" | "amount_mismatch" | "currency_mismatch" | "no_source";
+export type MatchReason =
+  "source_missing" | "kind_mismatch" | "amount_mismatch" | "currency_mismatch" | "no_source";
 
 /** The balance transaction fields stage two reads. */
 export interface MatchLine {
@@ -79,6 +80,29 @@ function missingSource(targetType: MatchTargetType): MatchResult {
   };
 }
 
+/**
+ * The order transaction kinds that move money into the store. A charge line is
+ * money Shopify collected, so only one of these can be its counterpart: an
+ * authorization, void or refund with the same amount is a different event.
+ */
+export const CHARGE_SOURCE_KINDS: ReadonlyArray<string> = ["sale", "capture"];
+
+/**
+ * The source resolved to a row the mirror has, but of a kind that cannot be
+ * this line's counterpart. The row is not linked, since linking it would read
+ * as a match on the payout detail; the line's own sourceOrderTransactionId
+ * still names what it pointed at. Kept apart from source_missing because
+ * fetching the order again would not change the kind.
+ */
+function wrongKind(targetType: MatchTargetType): MatchResult {
+  return {
+    matchState: "partial",
+    matchTargetType: targetType,
+    matchTargetId: null,
+    matchReason: "kind_mismatch",
+  };
+}
+
 function absolute(value: bigint): bigint {
   return value < 0n ? -value : value;
 }
@@ -112,6 +136,10 @@ function matchCharge(line: MatchLine, sources: MatchSources): MatchResult {
 
   if (!counterpart) {
     return missingSource("order_transaction");
+  }
+
+  if (!CHARGE_SOURCE_KINDS.includes(counterpart.kind)) {
+    return wrongKind("order_transaction");
   }
 
   const reason = disagreement(line, counterpart, false);
@@ -151,11 +179,12 @@ function matchRefund(line: MatchLine, sources: MatchSources): MatchResult {
 
   const counterpart = sources.orderTransactionsByGid.get(line.sourceOrderTransactionId);
 
-  // A source that resolves to something other than a refund transaction leaves
-  // the refund without a counterpart of the right kind, which is the same
-  // situation as a row the mirror does not have.
-  if (!counterpart || counterpart.kind !== "refund") {
+  if (!counterpart) {
     return missingSource("refund");
+  }
+
+  if (counterpart.kind !== "refund") {
+    return wrongKind("refund");
   }
 
   // A refund leaves the payout as a negative amount while the order-side row
