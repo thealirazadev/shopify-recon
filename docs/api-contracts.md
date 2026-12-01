@@ -290,7 +290,9 @@ query PayoutTransactionsPage($first: Int!, $after: String, $query: String) {
 }
 ```
 
-`$query` is `"payout_id:<legacyId>"` where `legacyId` is the numeric tail of the payout GID.
+`$query` is `"payments_transfer_id:<legacyId>"` where `legacyId` is the numeric tail of the payout
+GID. The response includes the payout's own `TRANSFER` line (`sourceId` equal to `legacyId`); the
+sync does not store it. A node whose `associatedPayout.id` is another payout is skipped.
 
 ### `PayoutById` (non-terminal payout refresh)
 

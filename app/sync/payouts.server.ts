@@ -137,6 +137,7 @@ interface BalanceTransactionNode {
   sourceType?: string | null;
   sourceOrderTransactionId?: string | number | null;
   associatedOrder?: { id: string; name?: string } | null;
+  associatedPayout?: { id?: string | null; status?: string | null } | null;
 }
 
 interface TransactionsPageData {
@@ -353,6 +354,76 @@ function transactionFields(
   };
 }
 
+/** The search filter that scopes the balance transaction connection to one payout. */
+export function payoutTransactionsQuery(legacyId: string): string {
+  return `payments_transfer_id:${legacyId}`;
+}
+
+interface PayoutRef {
+  legacyId: string;
+  shopifyGid: string;
+}
+
+/**
+ * Every payout's transaction set includes the payout itself: a `TRANSFER` line
+ * whose source is the payout and whose net is the deposit with the sign
+ * flipped. It is the movement of the money to the bank, not something the
+ * payout is made of, so counting it would make every computed net zero.
+ * Transfer lines that come from another payout (a failed transfer's funds
+ * coming back, say) carry that payout's id as their source and are kept.
+ */
+function isOwnTransfer(node: BalanceTransactionNode, payout: PayoutRef): boolean {
+  return (
+    String(node.type ?? "").toLowerCase() === "transfer" &&
+    node.sourceId !== null &&
+    node.sourceId !== undefined &&
+    String(node.sourceId) === payout.legacyId
+  );
+}
+
+/**
+ * A line Shopify explicitly attributes to a different payout is never written
+ * under this one. The search filter is what scopes the connection, and a
+ * filter Shopify does not recognise is ignored rather than rejected, so this
+ * is the check that keeps a bad filter from attaching the whole account's
+ * history to one payout. A line with no stated payout is trusted to the filter.
+ */
+function belongsToOtherPayout(node: BalanceTransactionNode, payout: PayoutRef): boolean {
+  const stated = node.associatedPayout?.id;
+
+  return Boolean(stated) && stated !== payout.shopifyGid;
+}
+
+/** Upper bound on an `in` list, kept well under SQLite's bound-parameter limit. */
+const DELETE_CHUNK = 500;
+
+/**
+ * Removes local lines of a payout that its complete, freshly fetched set no
+ * longer contains: a line Shopify moved to another payout (re-created when that
+ * payout is fetched), or one an earlier version of the sync stored by mistake.
+ * Runs only in the transaction that commits the last page.
+ */
+async function pruneStaleTransactions(
+  tx: Prisma.TransactionClient,
+  ctx: SyncContext,
+  payoutId: string,
+  fetched: ReadonlySet<string>,
+): Promise<number> {
+  const local = await tx.balanceTransaction.findMany({
+    where: { shop: ctx.shop, payoutId },
+    select: { id: true, shopifyGid: true },
+  });
+  const stale = local.filter((row) => !fetched.has(row.shopifyGid)).map((row) => row.id);
+
+  for (let start = 0; start < stale.length; start += DELETE_CHUNK) {
+    await tx.balanceTransaction.deleteMany({
+      where: { shop: ctx.shop, id: { in: stale.slice(start, start + DELETE_CHUNK) } },
+    });
+  }
+
+  return stale.length;
+}
+
 /** Writes one balance transaction. Never touches the derived match columns. */
 async function upsertBalanceTransaction(
   tx: Prisma.TransactionClient,
@@ -383,19 +454,22 @@ async function upsertBalanceTransaction(
  * Pages one payout's balance transactions. transactionsSyncedAt is stamped in
  * the same transaction as the final page and only while it is still null, so a
  * crash mid-payout leaves it null and the next run refetches from page one,
- * and a re-run over an already complete payout writes nothing at all.
+ * and a re-run over an already complete payout writes nothing at all. The same
+ * final transaction drops local lines the complete set no longer contains, so
+ * the stored set is exactly what Shopify reports for the payout.
  */
 async function syncTransactionsFor(
   ctx: SyncContext,
   payout: { id: string; legacyId: string; shopifyGid: string; transactionsSyncedAt: Date | null },
 ): Promise<void> {
+  const fetched = new Set<string>();
   let after: string | null = null;
 
   for (;;) {
     const data: TransactionsPageData = await ctx.client.request<TransactionsPageData>(
       "PayoutTransactionsPage",
       PAYOUT_TRANSACTIONS_QUERY,
-      { first: TRANSACTION_PAGE_SIZE, after, query: `payout_id:${payout.legacyId}` },
+      { first: TRANSACTION_PAGE_SIZE, after, query: payoutTransactionsQuery(payout.legacyId) },
     );
     const connection = data.shopifyPaymentsAccount?.balanceTransactions;
 
@@ -405,13 +479,41 @@ async function syncTransactionsFor(
       return;
     }
 
-    const nodes = connection.edges.map((edge) => edge.node);
+    const nodes: BalanceTransactionNode[] = [];
+
+    for (const edge of connection.edges) {
+      const node = edge.node;
+
+      if (belongsToOtherPayout(node, payout)) {
+        logger.warn("sync.transaction_other_payout", {
+          shop: ctx.shop,
+          runId: ctx.runId,
+          payout: payout.shopifyGid,
+          transaction: node.id,
+          statedPayout: node.associatedPayout?.id,
+        });
+        continue;
+      }
+
+      if (isOwnTransfer(node, payout)) {
+        continue;
+      }
+
+      nodes.push(node);
+      fetched.add(node.id);
+    }
+
     const endCursor = connection.pageInfo.endCursor;
     const isLastPage = !connection.pageInfo.hasNextPage || !endCursor;
+    let pruned = 0;
 
     await db.$transaction(async (tx) => {
       for (const node of nodes) {
         await upsertBalanceTransaction(tx, ctx, node, payout.id);
+      }
+
+      if (isLastPage) {
+        pruned = await pruneStaleTransactions(tx, ctx, payout.id, fetched);
       }
 
       if (isLastPage && payout.transactionsSyncedAt === null) {
@@ -431,6 +533,7 @@ async function syncTransactionsFor(
       payout: payout.shopifyGid,
       rows: nodes.length,
       complete: isLastPage,
+      ...(pruned > 0 ? { pruned } : {}),
     });
 
     await ctx.heartbeat();

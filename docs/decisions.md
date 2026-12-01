@@ -14,12 +14,16 @@ amount fails the sync run. The exponent lists are stored as space-delimited stri
 
 ## 2. Balance transactions are fetched per payout
 
-Transactions are read with a `payout_id:` filter for each payout rather than from one global
-transaction stream. The product's core claim is per-payout completeness, and fetching per payout
+Transactions are read with a `payments_transfer_id:` filter for each payout rather than from one
+global transaction stream. The product's core claim is per-payout completeness, and fetching per payout
 makes "this payout's transaction set is complete" a local fact: `transactionsSyncedAt` is set
 only in the transaction that commits the last page. A global stream can deliver transactions
 before their payout exists and would need a re-association sweep. The accepted cost is that
 transactions still in the pending balance are not mirrored; they cannot be reconciled yet anyway.
+The set Shopify returns includes the payout's own `TRANSFER` line (source id equal to the payout's
+legacy id, net equal to the deposit negated). It is the deposit, not a component of it, so it is
+not stored. A line whose `associatedPayout` names another payout is skipped and logged, and the
+transaction that commits the last page deletes local lines the complete set no longer contains.
 
 ## 3. Re-syncing unchanged data is a true no-op
 
