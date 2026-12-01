@@ -1,4 +1,4 @@
-// The five detection rules from docs/architecture.md, one function per subject
+// The detection rules from docs/architecture.md, one function per subject
 // kind. Each rule states a condition and produces an anomaly identified by
 // (type, subjectType, subjectId), which is the key the discrepancy queue
 // upserts on, so re-running detection re-derives the same identities.
@@ -8,12 +8,14 @@
 import type { MatchReason, MatchState } from "./match";
 import { formatMoney } from "./money";
 import type { ReconStatus } from "./rollup";
+import { lineNetDriftMinor } from "./rollup";
 
 export type DiscrepancyType =
   | "payout_variance"
   | "unmatched_transaction"
   | "missing_from_payout"
   | "fee_anomaly"
+  | "net_mismatch"
   | "currency_mismatch";
 
 export type SubjectType = "payout" | "balance_transaction" | "order_transaction";
@@ -50,6 +52,7 @@ export interface AnomalyLine {
   readonly currency: string;
   readonly amountMinor: bigint;
   readonly feeMinor: bigint;
+  readonly netMinor: bigint;
   readonly matchState: MatchState;
   readonly matchReason: MatchReason | null;
 }
@@ -97,7 +100,7 @@ export function feeBand(amountMinor: bigint, settings: ReconSettings): FeeBand {
 
 /**
  * Rules for one payout and its lines: variance on the payout itself, and the
- * unmatched, fee-band, and currency rules on each line.
+ * unmatched, fee-band, net arithmetic, and currency rules on each line.
  */
 export function payoutAnomalies(
   payout: AnomalyPayout,
@@ -168,6 +171,33 @@ export function payoutAnomalies(
           },
         });
       }
+    }
+
+    // Shopify reports amount, fee and net separately; a line where they do not
+    // satisfy amount - fee = net is wrong whatever it matched, and it would
+    // otherwise only show up as totals that do not add up on the payout.
+    const netDrift = lineNetDriftMinor(line);
+
+    if (netDrift !== 0n) {
+      const expectedNet = line.amountMinor - line.feeMinor;
+
+      anomalies.push({
+        type: "net_mismatch",
+        subjectType: "balance_transaction",
+        subjectId: line.id,
+        detail: {
+          summary:
+            `${line.type} line reports net ${formatMoney(line.netMinor, line.currency)} but ` +
+            `amount ${formatMoney(line.amountMinor, line.currency)} minus fee ` +
+            `${formatMoney(line.feeMinor, line.currency)} is ` +
+            `${formatMoney(expectedNet, line.currency)} ${line.currency}`,
+          amountMinor: line.amountMinor.toString(),
+          feeMinor: line.feeMinor.toString(),
+          reportedNetMinor: line.netMinor.toString(),
+          expectedNetMinor: expectedNet.toString(),
+          driftMinor: netDrift.toString(),
+        },
+      });
     }
 
     if (line.currency !== payout.currency) {

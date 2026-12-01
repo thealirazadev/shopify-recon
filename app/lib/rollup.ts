@@ -44,6 +44,18 @@ export type RollupResult =
 
 const PENDING: RollupResult = { reconStatus: "pending", totals: null };
 
+/**
+ * How far a line's reported net is from its amount minus its fee, in minor
+ * units; zero for a consistent line. Shopify reports all three figures
+ * separately, and the payout breakdown (gross, fees, refunds, adjustments) only
+ * describes the computed net when every line satisfies amount - fee = net.
+ */
+export function lineNetDriftMinor(
+  line: Pick<RollupLine, "amountMinor" | "feeMinor" | "netMinor">,
+): bigint {
+  return line.netMinor - (line.amountMinor - line.feeMinor);
+}
+
 /** Every total goes through the currency-asserting sum, never a bare reduce. */
 function sumOf(
   currency: string,
@@ -82,6 +94,11 @@ function totalsFor(payout: RollupPayout, lines: ReadonlyArray<RollupLine>): Roll
  * and the line itself surfaces as a currency_mismatch discrepancy. The payout
  * is never `reconciled` while such a line exists, even when the remaining
  * lines happen to add up to the deposit, because the totals did not count it.
+ *
+ * The computed net is the sum of each line's reported net, so a line whose net
+ * is not its amount minus its fee can still leave the variance at zero while
+ * the gross and fee totals shown beside it do not add up. Such a payout is
+ * `variance` too, and the line surfaces as a net_mismatch discrepancy.
  */
 export function rollupPayout(payout: RollupPayout, lines: ReadonlyArray<RollupLine>): RollupResult {
   if (payout.status !== "paid" || payout.transactionsSyncedAt === null) {
@@ -94,7 +111,12 @@ export function rollupPayout(payout: RollupPayout, lines: ReadonlyArray<RollupLi
   );
   const reconciled =
     totals.varianceMinor === 0n &&
-    lines.every((line) => line.matchState === "matched" && line.currency === payout.currency);
+    lines.every(
+      (line) =>
+        line.matchState === "matched" &&
+        line.currency === payout.currency &&
+        lineNetDriftMinor(line) === 0n,
+    );
 
   return { reconStatus: reconciled ? "reconciled" : "variance", totals };
 }

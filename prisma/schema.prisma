@@ -205,7 +205,7 @@ model Refund {
 model Discrepancy {
   id          String    @id @default(cuid())
   shop        String
-  type        String // payout_variance | unmatched_transaction | missing_from_payout | fee_anomaly | currency_mismatch
+  type        String // payout_variance | unmatched_transaction | missing_from_payout | fee_anomaly | net_mismatch | currency_mismatch
   subjectType String // payout | balance_transaction | order_transaction
   subjectId   String
   status      String    @default("open") // open | resolved | auto_resolved

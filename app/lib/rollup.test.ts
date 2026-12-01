@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { UnknownCurrencyError } from "./money";
 import type { RollupLine, RollupPayout } from "./rollup";
-import { rollupPayout } from "./rollup";
+import { lineNetDriftMinor, rollupPayout } from "./rollup";
 
 const SYNCED_AT = new Date("2026-07-24T12:00:00Z");
 
@@ -86,6 +86,17 @@ describe("rollupPayout", () => {
     }
   });
 
+  it("reports variance when the deposit adds up but a line's net is not amount minus fee", () => {
+    // Net 97.00 is what the deposit needs, but 100.00 - 3.50 is 96.50: the
+    // gross and fee totals no longer describe the computed net.
+    const lines = [line({ feeMinor: 350n }), LINES[1], LINES[2]];
+    const result = rollupPayout(payout(), lines);
+
+    expect(result.reconStatus).toBe("variance");
+    expect(result.totals?.varianceMinor).toBe(0n);
+    expect(result.totals?.computedFeesMinor).toBe(350n);
+  });
+
   it("sums fees from every line and gross only from charges", () => {
     const lines = [
       line(),
@@ -129,5 +140,24 @@ describe("rollupPayout", () => {
 
   it("refuses a payout in a currency it cannot sum in", () => {
     expect(() => rollupPayout(payout({ currency: "XYZ" }), [])).toThrow(UnknownCurrencyError);
+  });
+});
+
+describe("lineNetDriftMinor", () => {
+  it("is zero when net equals amount minus fee, for every sign", () => {
+    expect(lineNetDriftMinor({ amountMinor: 10_000n, feeMinor: 300n, netMinor: 9_700n })).toBe(0n);
+    expect(lineNetDriftMinor({ amountMinor: -2_000n, feeMinor: 0n, netMinor: -2_000n })).toBe(0n);
+    expect(lineNetDriftMinor({ amountMinor: -1_500n, feeMinor: 1_500n, netMinor: -3_000n })).toBe(
+      0n,
+    );
+    // A fee returned with a refund is a negative fee.
+    expect(lineNetDriftMinor({ amountMinor: -2_000n, feeMinor: -60n, netMinor: -1_940n })).toBe(0n);
+  });
+
+  it("is reported net minus expected net, to the minor unit", () => {
+    expect(lineNetDriftMinor({ amountMinor: 10_000n, feeMinor: 300n, netMinor: 9_701n })).toBe(1n);
+    expect(lineNetDriftMinor({ amountMinor: 10_000n, feeMinor: 300n, netMinor: 10_000n })).toBe(
+      300n,
+    );
   });
 });
