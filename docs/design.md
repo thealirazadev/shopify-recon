@@ -39,7 +39,7 @@ Payout detail and exports hang off the payout list; there is no hidden navigatio
 
 ### Discrepancy queue
 
-- **Filters**: type (five types), status (open / resolved / auto-resolved), default open.
+- **Filters**: type (six types), status (open / resolved / auto-resolved), default open.
 - **IndexTable** rows: type badge, subject (payout date or order name, linked), summary from
   `detailJson`, first seen, last seen, status badge.
 - **Row actions**: Resolve (modal with optional note, confirm), Reopen (resolved rows only),

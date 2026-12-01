@@ -83,8 +83,8 @@ netMinor` (reported deposit).
 | `reconStatus` | Condition |
 | --- | --- |
 | `pending` | Payout not yet `paid`, or `transactionsSyncedAt` is null |
-| `reconciled` | `paid`, transactions fully synced, `varianceMinor == 0`, every line `matched` |
-| `variance` | `paid`, transactions fully synced, and `varianceMinor != 0` or any line not `matched` |
+| `reconciled` | `paid`, transactions fully synced, `varianceMinor == 0`, every line `matched`, in the payout currency, and with `amountMinor - feeMinor == netMinor` |
+| `variance` | `paid`, transactions fully synced, and `varianceMinor != 0` or any line not `matched`, in another currency, or with `amountMinor - feeMinor != netMinor` |
 
 The rollup skips payouts whose `transactionsSyncedAt` is null, so it never sees a partial set.
 
@@ -98,6 +98,7 @@ Rules run after matching, upserting rows keyed by `(shop, type, subjectType, sub
 | `unmatched_transaction` | balance_transaction | Line in a paid payout is `partial` or `unmatched` |
 | `missing_from_payout` | order_transaction | Successful `sale`/`capture` via gateway `shopify_payments`, `processedAt` older than `agingWindowDays`, and no balance transaction references it |
 | `fee_anomaly` | balance_transaction | Matched `charge` whose `feeMinor` falls outside `amount * feePercentBps / 10000 + feeFixedMinor`, plus or minus `feeToleranceBps` of the amount |
+| `net_mismatch` | balance_transaction | Line's `amountMinor - feeMinor` differs from its `netMinor` (any payout status); `computedNetMinor` sums nets, so without this rule such a line could leave the variance at zero while the gross and fee totals do not add up |
 | `currency_mismatch` | balance_transaction | Line currency differs from its payout's currency |
 
 **Idempotency.** Detection upserts on the unique key: existing rows get `lastSeenAt` and
@@ -344,7 +345,7 @@ Indexes: unique `(shop, shopifyGid)`; `(shop, payoutDate)`, `(shop, reconStatus)
 | Column | Type | Notes |
 |---|---|---|
 | shop | string | unique with (type, subjectType, subjectId) |
-| type | string | `payout_variance` \| `unmatched_transaction` \| `missing_from_payout` \| `fee_anomaly` \| `currency_mismatch` |
+| type | string | `payout_variance` \| `unmatched_transaction` \| `missing_from_payout` \| `fee_anomaly` \| `net_mismatch` \| `currency_mismatch` |
 | subjectType / subjectId | string | `payout` \| `balance_transaction` \| `order_transaction`; local row id |
 | status | string, default `open` | `open` \| `resolved` \| `auto_resolved`; `(shop, status)` and `(shop, type)` indexed |
 | detailJson | string | expected/actual minor units + human summary |

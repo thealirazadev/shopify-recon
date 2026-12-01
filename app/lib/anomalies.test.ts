@@ -24,18 +24,21 @@ function payout(overrides: Partial<AnomalyPayout> = {}): AnomalyPayout {
   };
 }
 
-// A 100.00 charge: expected fee 2.90 + 0.30 = 3.20, tolerance 0.10.
+// A 100.00 charge: expected fee 2.90 + 0.30 = 3.20, tolerance 0.10. The net
+// is amount minus fee unless a test sets it.
 function line(overrides: Partial<AnomalyLine> = {}): AnomalyLine {
-  return {
+  const fields = {
     id: "bt-1",
     type: "charge",
     currency: "USD",
     amountMinor: 10_000n,
     feeMinor: 320n,
-    matchState: "matched",
+    matchState: "matched" as const,
     matchReason: null,
     ...overrides,
   };
+
+  return { netMinor: fields.amountMinor - fields.feeMinor, ...fields };
 }
 
 function types(anomalies: ReadonlyArray<{ type: string }>): string[] {
@@ -210,6 +213,52 @@ describe("payoutAnomalies", () => {
         },
       },
     ]);
+  });
+
+  it("raises net_mismatch when a line's net is not its amount minus its fee", () => {
+    const anomalies = payoutAnomalies(
+      payout(),
+      [line({ id: "bt-net", netMinor: 10_000n })],
+      SETTINGS,
+    );
+
+    expect(anomalies).toEqual([
+      {
+        type: "net_mismatch",
+        subjectType: "balance_transaction",
+        subjectId: "bt-net",
+        detail: {
+          summary: "charge line reports net 100.00 but amount 100.00 minus fee 3.20 is 96.80 USD",
+          amountMinor: "10000",
+          feeMinor: "320",
+          reportedNetMinor: "10000",
+          expectedNetMinor: "9680",
+          driftMinor: "320",
+        },
+      },
+    ]);
+  });
+
+  it("checks net arithmetic on every line type, settled or not", () => {
+    const lines = [
+      line({ id: "bt-ok-refund", type: "refund", amountMinor: -2_000n, feeMinor: 0n }),
+      line({ id: "bt-refund", type: "refund", amountMinor: -2_000n, feeMinor: 0n, netMinor: 0n }),
+      line({
+        id: "bt-adjustment",
+        type: "adjustment",
+        amountMinor: -500n,
+        feeMinor: 0n,
+        netMinor: -499n,
+      }),
+    ];
+
+    for (const status of ["paid", "in_transit"]) {
+      const anomalies = payoutAnomalies(payout({ status }), lines, SETTINGS).filter(
+        (anomaly) => anomaly.type === "net_mismatch",
+      );
+
+      expect(anomalies.map((anomaly) => anomaly.subjectId)).toEqual(["bt-refund", "bt-adjustment"]);
+    }
   });
 
   it("re-derives the same identities on every run", () => {
