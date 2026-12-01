@@ -108,7 +108,9 @@ offset depends on the instant being computed and one pass is wrong near a DST ch
 whose local midnight does not exist (spring-forward in America/Santiago) the result is the first
 local moment that does. The shop's currency and timezone are re-read at the start of every run
 and a change is logged; a currency with no known exponent or an unusable timezone is refused
-rather than stored. The cost is that a timezone change needs a full re-sync to recompute dates.
+rather than stored. Because the date is a pure function of the stored `issuedAt` and the zone, a
+timezone change re-dates every stored payout locally before the new zone is saved; if that is
+interrupted, the next run sees the old zone again and finishes it.
 
 ## 11. Normalize join keys and fill missing dates at the edge
 

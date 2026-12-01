@@ -516,6 +516,52 @@ describe("sync engine", () => {
     expect(await db.balanceTransaction.count({ where: { payoutId: payout.id } })).toBe(2);
   });
 
+  it("re-dates stored payouts when the shop timezone changes", async () => {
+    const engine = await freshEngine();
+
+    await engine.executeRun(makeStub().execute, SHOP, await claimOrThrow(engine, "manual"), {
+      sleep: noSleep,
+    });
+
+    const before = await db.payout.findFirstOrThrow({ where: { shopifyGid: PAYOUT_PAID.id } });
+
+    expect(before.payoutDate).toBe("2026-07-24");
+
+    // The paid payout is outside the page window now, so nothing re-reads it
+    // from Shopify; its date has to move from the stored issuedAt alone.
+    const moved = makeStub({
+      ShopInfo: () => ok({ shop: { ...SHOP_INFO.shop, ianaTimezone: "Pacific/Auckland" } }),
+      PayoutsPage: () =>
+        ok({
+          shopifyPaymentsAccount: {
+            payouts: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } },
+          },
+        }),
+    });
+    const runId = await claimOrThrow(engine, "poll");
+
+    await engine.executeRun(moved.execute, SHOP, runId, { sleep: noSleep });
+
+    const run = await db.syncRun.findUniqueOrThrow({ where: { id: runId } });
+    const after = await db.payout.findFirstOrThrow({ where: { id: before.id } });
+    const shop = await db.shop.findUniqueOrThrow({ where: { shop: SHOP } });
+
+    expect(run.status).toBe("completed");
+    expect(shop.ianaTimezone).toBe("Pacific/Auckland");
+    // 13:00 UTC is 01:00 the next day in Auckland (UTC+12 in July).
+    expect(after.payoutDate).toBe("2026-07-25");
+    expect(moved.calls.some((call) => call.variables.id === PAYOUT_PAID.id)).toBe(false);
+
+    // A later run in the same zone has nothing left to move.
+    await engine.executeRun(moved.execute, SHOP, await claimOrThrow(engine, "poll"), {
+      sleep: noSleep,
+    });
+
+    const settled = await db.payout.findFirstOrThrow({ where: { id: before.id } });
+
+    expect(settled.updatedAt.getTime()).toBe(after.updatedAt.getTime());
+  });
+
   it("changes nothing when the same fixtures are synced twice", async () => {
     const engine = await freshEngine();
     const stub = makeStub();
