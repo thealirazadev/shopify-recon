@@ -26,9 +26,12 @@
   `anomalies.test.ts` (each rule firing and not firing, fee band edges, aging boundary), and
   `sync/throttle.test.ts` (pacing and the single `THROTTLED` retry).
 - Integration: `sync/sync.test.ts` (idempotency, crash recovery, watermarks, claims and
-  supersedes, against a real SQLite file and a stubbed executor) and `sync/poller.test.ts`.
-- Not yet covered: the CSV builder and the reconciliation pass (neither exists yet) and
-  route-level tests. The list below is the target coverage.
+  supersedes, and the reconciliation pass end to end from fixture pages to discrepancy rows,
+  including auto-resolve, reopen, and survival of a manual resolution, against a real SQLite file
+  and a stubbed executor) and `sync/poller.test.ts`. `lib/discrepancies.test.ts` covers the
+  queue's decision table.
+- Not yet covered: the CSV builder (it does not exist yet) and route-level tests. The list
+  below is the target coverage.
 
 ### What to cover
 

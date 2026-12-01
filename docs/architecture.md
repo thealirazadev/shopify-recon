@@ -98,7 +98,17 @@ Rules run after matching, upserting rows keyed by `(shop, type, subjectType, sub
 
 **Idempotency.** Detection upserts on the unique key: existing rows get `lastSeenAt` and
 `detailJson` refreshed, never duplicated; an `open` discrepancy whose condition stops
-reproducing closes as `auto_resolved`; a manually `resolved` one is never reopened.
+reproducing closes as `auto_resolved`, and an `auto_resolved` one whose condition returns
+reopens as `open` on the same row; a manually `resolved` one is never reopened. The decision
+table lives in `app/lib/discrepancies.ts` (pure); `app/sync/recon.server.ts` applies it.
+
+**The pass.** `reconcileShop` runs inside the claimed sync run, after the targeted order fetch
+and before the run is marked `completed`. It walks payouts in batches of 100, loads each batch's
+lines and their shop-scoped counterparts, and commits changed match and rollup columns in one
+transaction per batch; unchanged rows are not written, so a pass over an unchanged mirror leaves
+`updatedAt` alone. `reconciledAt` is stamped when a payout first becomes `reconciled` and cleared
+if it leaves that state. Aging candidates are paged by id. A failure fails the run; the synced
+pages stay committed and the next run repeats the pass from scratch.
 
 ## Sync engine
 
@@ -191,8 +201,8 @@ are recomputed only by a full re-sync.
 
 ## Folder and file tree
 
-This is the target layout. The payout detail, export, discrepancy, and settings routes,
-`csv.server.ts`, and `recon.server.ts` are not built yet (see the README's Status section).
+This is the target layout. The payout detail, export, discrepancy, and settings routes and
+`csv.server.ts` are not built yet (see the README's Status section).
 
 ```
 shopify-recon/

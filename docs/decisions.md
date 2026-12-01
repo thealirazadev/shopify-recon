@@ -125,7 +125,7 @@ through. `app/lib/rollup.ts` asserts each payout's computed net against the depo
 keeps the difference as `varianceMinor` rather than absorbing it. Match and rollup fields are
 derived and recomputed from scratch, while operator notes and resolutions live only on
 `Discrepancy`, so recomputing can never destroy human work. These modules are pure and take no
-clock; the reconciliation pass that runs them against the mirror is not built yet.
+clock; `app/sync/recon.server.ts` runs them against the mirror after every successful sync.
 
 ## 13. Sync tests use a real database
 

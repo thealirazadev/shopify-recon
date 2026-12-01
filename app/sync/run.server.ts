@@ -1,6 +1,7 @@
 import type { GraphqlExecutor, ThrottledClient } from "./throttle.server";
 import { fetchMissingOrders, syncOrders } from "./orders.server";
 import { syncPayouts } from "./payouts.server";
+import { reconcileShop } from "./recon.server";
 import { createThrottledClient } from "./throttle.server";
 
 import db from "~/db.server";
@@ -179,7 +180,8 @@ export interface ExecuteRunOptions {
 }
 
 /**
- * Runs an already-claimed sync to a terminal state. Never throws: the outcome
+ * Runs an already-claimed sync, then the reconciliation pass over what it
+ * mirrored, to a terminal state. Never throws: the outcome
  * of a run is the SyncRun row, and a background caller has nowhere to put an
  * exception. Cursors hold at the last committed page, so the next trigger
  * resumes rather than restarts.
@@ -210,6 +212,10 @@ export async function executeRun(
     await syncPayouts(ctx);
     await syncOrders(ctx);
     await fetchMissingOrders(ctx);
+    // The mirror is complete for this run, so the derived state is rebuilt
+    // from it before the run is reported done. A failure here fails the run;
+    // the synced rows stay committed and the next run repeats the pass.
+    await reconcileShop(shop, { runId, heartbeat: ctx.heartbeat });
     await completeRun(shop, runId, counters);
   } catch (error) {
     await failRun(shop, runId, counters, error);

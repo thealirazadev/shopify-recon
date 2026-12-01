@@ -384,7 +384,8 @@ describe("sync engine", () => {
     // The legacy numeric source id is promoted to the gid the mirror joins on.
     expect(charge.sourceOrderTransactionId).toBe("gid://shopify/OrderTransaction/7001");
     expect(charge.associatedOrderGid).toBe("gid://shopify/Order/5001");
-    expect(charge.matchState).toBe("unmatched");
+    // The reconciliation pass runs at the end of every successful sync.
+    expect(charge.matchState).toBe("matched");
 
     const refundLine = await db.balanceTransaction.findFirstOrThrow({
       where: { shop: SHOP, shopifyGid: REFUND_9001.id },
@@ -755,5 +756,293 @@ describe("throttling", () => {
     expect(after.map((cursor) => cursor.watermark?.toISOString())).toStrictEqual(
       before.map((cursor) => cursor.watermark?.toISOString()),
     );
+  });
+});
+
+describe("reconciliation pass", () => {
+  async function syncWith(engine: Engine, stub: ReturnType<typeof makeStub>) {
+    const runId = await claimOrThrow(engine, "poll");
+
+    await engine.executeRun(stub.execute, SHOP, runId, { sleep: noSleep });
+
+    const run = await db.syncRun.findUniqueOrThrow({ where: { id: runId } });
+
+    expect(run.status).toBe("completed");
+  }
+
+  function payoutsWith(...nodes: unknown[]) {
+    return () =>
+      ok({
+        shopifyPaymentsAccount: {
+          payouts: {
+            edges: nodes.map((node) => ({ node })),
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      });
+  }
+
+  /** Payout 9001 as Shopify would report it if two dollars went missing. */
+  const shortPayout = { ...PAYOUT_PAID, net: money("1448.90") };
+
+  it("matches lines, rolls up payouts and finds nothing wrong in clean fixtures", async () => {
+    const engine = await freshEngine();
+
+    await syncWith(engine, makeStub());
+
+    const paid = await db.payout.findFirstOrThrow({ where: { shopifyGid: PAYOUT_PAID.id } });
+
+    expect(paid.reconStatus).toBe("reconciled");
+    expect(paid.computedGrossMinor).toBe(160800n);
+    expect(paid.computedFeesMinor).toBe(4710n);
+    expect(paid.computedRefundsMinor).toBe(-11000n);
+    expect(paid.computedAdjustmentsMinor).toBe(0n);
+    expect(paid.computedNetMinor).toBe(145090n);
+    expect(paid.varianceMinor).toBe(0n);
+    expect(paid.reconciledAt).not.toBeNull();
+
+    const charge = await db.balanceTransaction.findFirstOrThrow({
+      where: { shopifyGid: CHARGE_9001.id },
+    });
+    const sale = await db.orderTransaction.findFirstOrThrow({
+      where: { shopifyGid: "gid://shopify/OrderTransaction/7001" },
+    });
+
+    expect(charge.matchTargetType).toBe("order_transaction");
+    expect(charge.matchTargetId).toBe(sale.id);
+
+    const refundLine = await db.balanceTransaction.findFirstOrThrow({
+      where: { shopifyGid: REFUND_9001.id },
+    });
+    const refund = await db.refund.findFirstOrThrow({
+      where: { shopifyGid: "gid://shopify/Refund/8001" },
+    });
+
+    expect(refundLine.matchState).toBe("matched");
+    expect(refundLine.matchTargetType).toBe("refund");
+    expect(refundLine.matchTargetId).toBe(refund.id);
+
+    // Not settled yet, so no totals are asserted for it.
+    const inTransit = await db.payout.findFirstOrThrow({
+      where: { shopifyGid: PAYOUT_IN_TRANSIT.id },
+    });
+
+    expect(inTransit.reconStatus).toBe("pending");
+    expect(inTransit.computedNetMinor).toBeNull();
+    expect(await db.discrepancy.count()).toBe(0);
+  });
+
+  it("keeps reconciledAt and every derived column stable across passes", async () => {
+    const engine = await freshEngine();
+
+    await syncWith(engine, makeStub());
+
+    const first = await db.payout.findFirstOrThrow({ where: { shopifyGid: PAYOUT_PAID.id } });
+
+    await syncWith(engine, makeStub());
+
+    const second = await db.payout.findFirstOrThrow({ where: { shopifyGid: PAYOUT_PAID.id } });
+
+    expect(second.reconciledAt?.getTime()).toBe(first.reconciledAt?.getTime());
+    expect(second.updatedAt.getTime()).toBe(first.updatedAt.getTime());
+  });
+
+  it("opens a variance, then auto-resolves it once the payout adds up", async () => {
+    const engine = await freshEngine();
+
+    await syncWith(engine, makeStub({ PayoutsPage: payoutsWith(shortPayout, PAYOUT_IN_TRANSIT) }));
+
+    const payout = await db.payout.findFirstOrThrow({ where: { shopifyGid: PAYOUT_PAID.id } });
+
+    expect(payout.reconStatus).toBe("variance");
+    expect(payout.varianceMinor).toBe(200n);
+    expect(payout.reconciledAt).toBeNull();
+
+    const opened = await db.discrepancy.findMany();
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({
+      shop: SHOP,
+      type: "payout_variance",
+      subjectType: "payout",
+      subjectId: payout.id,
+      status: "open",
+      resolvedAt: null,
+    });
+    expect(JSON.parse(opened[0].detailJson)).toMatchObject({
+      computedNetMinor: "145090",
+      reportedNetMinor: "144890",
+      varianceMinor: "200",
+    });
+
+    // Shopify corrects the amount (an amendment inside the overlap window).
+    await syncWith(engine, makeStub());
+
+    const closed = await db.discrepancy.findUniqueOrThrow({ where: { id: opened[0].id } });
+    const fixed = await db.payout.findFirstOrThrow({ where: { id: payout.id } });
+
+    expect(fixed.reconStatus).toBe("reconciled");
+    expect(closed.status).toBe("auto_resolved");
+    expect(closed.resolvedAt).not.toBeNull();
+
+    // And if the condition comes back, the same row reopens.
+    await syncWith(engine, makeStub({ PayoutsPage: payoutsWith(shortPayout, PAYOUT_IN_TRANSIT) }));
+
+    const reopened = await db.discrepancy.findUniqueOrThrow({ where: { id: opened[0].id } });
+
+    expect(reopened.status).toBe("open");
+    expect(reopened.resolvedAt).toBeNull();
+    expect(reopened.firstSeenAt.getTime()).toBe(opened[0].firstSeenAt.getTime());
+    expect(await db.discrepancy.count()).toBe(1);
+  });
+
+  it("never reopens a discrepancy an operator resolved", async () => {
+    const engine = await freshEngine();
+    const short = makeStub({ PayoutsPage: payoutsWith(shortPayout, PAYOUT_IN_TRANSIT) });
+
+    await syncWith(engine, short);
+
+    const row = await db.discrepancy.findFirstOrThrow();
+    const resolvedAt = new Date("2026-08-01T10:00:00Z");
+
+    await db.discrepancy.update({
+      where: { id: row.id },
+      data: { status: "resolved", resolvedAt, note: "Bank fee, confirmed with Shopify" },
+    });
+
+    await syncWith(engine, short);
+
+    const after = await db.discrepancy.findUniqueOrThrow({ where: { id: row.id } });
+
+    expect(after.status).toBe("resolved");
+    expect(after.note).toBe("Bank fee, confirmed with Shopify");
+    expect(after.resolvedAt?.getTime()).toBe(resolvedAt.getTime());
+    expect(after.lastSeenAt.getTime()).toBeGreaterThanOrEqual(row.lastSeenAt.getTime());
+    expect(await db.discrepancy.count()).toBe(1);
+  });
+
+  it("flags a captured sale that never reached a payout", async () => {
+    const engine = await freshEngine();
+    const orphan = {
+      ...ORDER_5999,
+      id: "gid://shopify/Order/5500",
+      name: "#1050",
+      updatedAt: "2026-07-23T17:00:00Z",
+      transactions: [
+        {
+          id: "gid://shopify/OrderTransaction/7500",
+          kind: "SALE",
+          status: "SUCCESS",
+          gateway: "shopify_payments",
+          processedAt: "2026-07-20T10:00:00Z",
+          amountSet: { shopMoney: money("49.00") },
+        },
+        {
+          id: "gid://shopify/OrderTransaction/7501",
+          kind: "SALE",
+          status: "SUCCESS",
+          gateway: "manual",
+          processedAt: "2026-07-20T10:00:00Z",
+          amountSet: { shopMoney: money("12.00") },
+        },
+      ],
+    };
+
+    await syncWith(
+      engine,
+      makeStub({
+        OrdersDelta: () =>
+          ok({
+            orders: {
+              edges: [{ node: ORDER_5001 }, { node: orphan }],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          }),
+      }),
+    );
+
+    const sale = await db.orderTransaction.findFirstOrThrow({
+      where: { shopifyGid: "gid://shopify/OrderTransaction/7500" },
+    });
+    const rows = await db.discrepancy.findMany();
+
+    // Only the Shopify Payments sale: a manual payment never goes through a payout.
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      type: "missing_from_payout",
+      subjectType: "order_transaction",
+      subjectId: sale.id,
+      status: "open",
+    });
+  });
+
+  it("applies changed fee settings on the next pass", async () => {
+    const engine = await freshEngine();
+
+    await syncWith(engine, makeStub());
+    expect(await db.discrepancy.count()).toBe(0);
+
+    await db.shop.update({
+      where: { shop: SHOP },
+      data: { feePercentBps: 100, feeFixedMinor: 0, feeToleranceBps: 0 },
+    });
+    await syncWith(engine, makeStub());
+
+    const charge = await db.balanceTransaction.findFirstOrThrow({
+      where: { shopifyGid: CHARGE_9001.id },
+    });
+    const rows = await db.discrepancy.findMany({ orderBy: { subjectId: "asc" } });
+
+    // 1 percent of 1608.00 is 16.08; both charges took far more than that.
+    expect(rows.map((row) => row.type)).toEqual(["fee_anomaly", "fee_anomaly"]);
+    expect(rows.map((row) => row.subjectId)).toContain(charge.id);
+    expect(JSON.parse(rows.find((row) => row.subjectId === charge.id)!.detailJson)).toMatchObject({
+      expectedFeeMinor: "1608",
+      actualFeeMinor: "4710",
+    });
+  });
+
+  it("marks a refund line partial when its counterpart is not mirrored", async () => {
+    const engine = await freshEngine();
+    const withoutRefund = {
+      ...ORDER_5001,
+      transactions: ORDER_5001.transactions.slice(0, 1),
+      refunds: [],
+    };
+
+    await syncWith(
+      engine,
+      makeStub({
+        OrdersDelta: () =>
+          ok({
+            orders: {
+              edges: [{ node: withoutRefund }],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          }),
+      }),
+    );
+
+    const refundLine = await db.balanceTransaction.findFirstOrThrow({
+      where: { shopifyGid: REFUND_9001.id },
+    });
+    const payout = await db.payout.findFirstOrThrow({ where: { shopifyGid: PAYOUT_PAID.id } });
+    const rows = await db.discrepancy.findMany();
+
+    expect(refundLine).toMatchObject({
+      matchState: "partial",
+      matchReason: "source_missing",
+      matchTargetType: "refund",
+      matchTargetId: null,
+    });
+    // The money adds up, but a line that is not matched keeps it out of reconciled.
+    expect(payout.varianceMinor).toBe(0n);
+    expect(payout.reconStatus).toBe("variance");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      type: "unmatched_transaction",
+      subjectType: "balance_transaction",
+      subjectId: refundLine.id,
+    });
   });
 });
