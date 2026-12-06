@@ -238,6 +238,8 @@ shopify-recon/
       match.ts                    Matching pipeline stages and states (pure)
       rollup.ts                   Payout totals, variance, recon status (pure)
       anomalies.ts                Discrepancy rules (pure)
+      discrepancy-queue.ts        Resolve/reopen/annotate rules, subject labels (pure)
+      settings.ts                 Settings limits and percent/currency conversions (pure)
       csv.server.ts               Journal CSV rows, balance assertion, injection guard
       logger.server.ts / errors.ts   Structured JSON-lines logger; shared error shape
     sync/

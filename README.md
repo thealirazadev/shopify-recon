@@ -18,8 +18,8 @@ reached a payout - go unseen because nothing is looking.
 ## Features
 
 Sync, matching, the payout rollup, discrepancy detection, and freshness are implemented and run
-on every sync. The dashboard screens beyond the payout list, the discrepancy queue screen, and
-the CSV export are not built yet. See Status below.
+on every sync, and the discrepancy queue and settings screens are in place. The payout list
+table, the payout detail screen, and the CSV export are not built yet. See Status below.
 
 - Incremental sync of payouts, balance transactions, orders, and refunds with persisted
   cursors, cost-aware GraphQL throttling, and idempotent upserts keyed by Shopify GIDs (a
@@ -91,7 +91,9 @@ reconciliation pass (`app/sync/recon.server.ts`) runs at the end of every succes
 recomputes every line's match state with `app/lib/match.ts`, every payout's totals and status
 with `app/lib/rollup.ts`, and upserts the discrepancy queue from `app/lib/anomalies.ts`,
 auto-resolving open rows that no longer reproduce and leaving manual resolutions alone. The
-payout detail and discrepancy screens, settings, and the CSV export are not built yet, and the
-code holds no stand-ins for them. Webhooks are subscribed in
+discrepancy queue (`app/routes/app.discrepancies.tsx`) filters, resolves, reopens and annotates
+rows, and the settings screen (`app/routes/app.settings.tsx`) edits the fee band and aging window
+and shows sync history. The payout list table, payout detail, and the CSV export are not built
+yet, and the code holds no stand-ins for them. Webhooks are subscribed in
 `shopify.app.toml` and verified by `authenticate.webhook`. Everything has been tested against
 stubbed Admin API responses only, not a live store.
