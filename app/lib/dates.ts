@@ -154,6 +154,16 @@ function startOfShopDay(utcMidnight: number, timeZone: string): Date {
   return new Date(instant);
 }
 
+/** True for a real calendar date written as YYYY-MM-DD. */
+export function isShopDate(value: string): boolean {
+  try {
+    parseShopDate(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Half-open UTC bounds of an inclusive shop-local date range, for querying
  * instants (issuedAt, processedAt) by shop-local calendar dates.
