@@ -1,27 +1,71 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { data, useFetcher, useLoaderData } from "react-router";
-import { Banner, BlockStack, Card, EmptyState, Page, Text } from "@shopify/polaris";
+import { useEffect } from "react";
+import {
+  data,
+  Link,
+  useFetcher,
+  useLoaderData,
+  useRevalidator,
+  useSearchParams,
+} from "react-router";
+import {
+  Badge,
+  Banner,
+  BlockStack,
+  Card,
+  EmptyState,
+  IndexTable,
+  InlineStack,
+  Page,
+  Pagination,
+  Select,
+  Text,
+  TextField,
+} from "@shopify/polaris";
 
 import db from "~/db.server";
 import { apiError, newRequestId } from "~/lib/errors";
 import { logger } from "~/lib/logger.server";
+import {
+  parsePayoutFilters,
+  PAYOUT_PAGE_SIZE,
+  payoutSummary,
+  payoutWhere,
+  RECON_STATUSES,
+} from "~/lib/payout-list";
 import { liveRun, startRun } from "~/sync/run.server";
 import { adminExecutor } from "~/sync/throttle.server";
 import { authenticate } from "~/shopify.server";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const { session } = await authenticate.admin(request);
-  const runs = await db.syncRun.findMany({
-    where: { shop: session.shop },
-    orderBy: { startedAt: "desc" },
-    take: 5,
-  });
+  const filters = parsePayoutFilters(new URL(request.url).searchParams);
+  const [shop, runs, rows, openDiscrepancies] = await Promise.all([
+    db.shop.findUnique({ where: { shop: session.shop }, select: { currency: true } }),
+    db.syncRun.findMany({
+      where: { shop: session.shop },
+      orderBy: { startedAt: "desc" },
+      take: 5,
+    }),
+    db.payout.findMany({
+      where: payoutWhere(session.shop, filters),
+      orderBy: [{ payoutDate: "desc" }, { id: "asc" }],
+      skip: (filters.page - 1) * PAYOUT_PAGE_SIZE,
+      take: PAYOUT_PAGE_SIZE + 1,
+    }),
+    db.discrepancy.count({ where: { shop: session.shop, status: "open" } }),
+  ]);
 
   // A run left `running` by a crashed process is not in progress, and must not
   // sit on the manual trigger until the next poll supersedes it.
   return {
+    filters,
+    payouts: rows.slice(0, PAYOUT_PAGE_SIZE).map(payoutSummary),
+    page: { current: filters.page, hasNext: rows.length > PAYOUT_PAGE_SIZE },
+    openDiscrepancies,
     activeRun: liveRun(runs),
     lastRun: runs.find((run) => run.status !== "running") ?? null,
+    currency: shop?.currency ?? null,
   };
 }
 
@@ -62,13 +106,44 @@ export async function action({ request }: ActionFunctionArgs) {
   }
 }
 
-// Placeholder payout list: shows sync status and an empty state until the
-// filtered IndexTable described in docs/design.md is built.
+const RECON_TONES: Record<string, "success" | "info" | "critical" | undefined> = {
+  reconciled: "success",
+  pending: "info",
+  variance: "critical",
+};
+
+const PAYOUT_TONES: Record<string, "attention" | "critical" | undefined> = {
+  scheduled: "attention",
+  in_transit: "attention",
+  failed: "critical",
+};
+
+const POLL_MS = 3000;
+
 export default function PayoutList() {
-  const { activeRun, lastRun } = useLoaderData<typeof loader>();
+  const { filters, payouts, page, openDiscrepancies, activeRun, lastRun, currency } =
+    useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
+  const revalidator = useRevalidator();
+  const [searchParams, setSearchParams] = useSearchParams();
   const failure = fetcher.data && "error" in fetcher.data ? fetcher.data.error : null;
   const busy = fetcher.state !== "idle" || Boolean(activeRun);
+  const filtered = Boolean(filters.reconStatus || filters.from || filters.to);
+
+  // While a run is live the list is refreshed from its own loader, per the contract.
+  useEffect(() => {
+    if (!activeRun) return undefined;
+    const timer = setInterval(() => revalidator.revalidate(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [activeRun, revalidator]);
+
+  const setParam = (key: string, value: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key !== "page") next.delete("page");
+    setSearchParams(next);
+  };
 
   return (
     <Page
@@ -93,17 +168,122 @@ export default function PayoutList() {
             </Text>
           </Banner>
         ) : null}
+        {openDiscrepancies > 0 ? (
+          <Text as="p">
+            <Link to="/app/discrepancies">{`${openDiscrepancies} open discrepancies need a look`}</Link>
+          </Text>
+        ) : null}
         <Card>
-          <BlockStack gap="400">
-            <EmptyState heading="No payouts synced yet" image="">
-              <Text as="p">
-                Once a sync runs, every Shopify Payments payout appears here with its reconciliation
-                status.
-              </Text>
-            </EmptyState>
-          </BlockStack>
+          <InlineStack gap="400" wrap>
+            <Select
+              label="Recon status"
+              options={[
+                { label: "All", value: "" },
+                ...RECON_STATUSES.map((value) => ({ label: value, value })),
+              ]}
+              value={filters.reconStatus ?? ""}
+              onChange={(value) => setParam("reconStatus", value)}
+            />
+            <TextField
+              label="From"
+              type="date"
+              autoComplete="off"
+              value={filters.from ?? ""}
+              onChange={(value) => setParam("from", value)}
+            />
+            <TextField
+              label="To"
+              type="date"
+              autoComplete="off"
+              value={filters.to ?? ""}
+              onChange={(value) => setParam("to", value)}
+            />
+          </InlineStack>
         </Card>
+        <Card padding="0">
+          {payouts.length === 0 ? (
+            <EmptyState
+              heading={filtered ? "No results for these filters" : "No payouts synced yet"}
+              action={
+                filtered
+                  ? { content: "Clear filters", onAction: () => setSearchParams({}) }
+                  : {
+                      content: "Sync now",
+                      disabled: busy,
+                      onAction: () => fetcher.submit({ intent: "syncNow" }, { method: "post" }),
+                    }
+              }
+              image=""
+            >
+              {filtered ? null : (
+                <Text as="p">
+                  Once a sync runs, every Shopify Payments payout appears here with its
+                  reconciliation status.
+                </Text>
+              )}
+            </EmptyState>
+          ) : (
+            <IndexTable
+              resourceName={{ singular: "payout", plural: "payouts" }}
+              itemCount={payouts.length}
+              selectable={false}
+              headings={[
+                { title: "Payout date" },
+                { title: "Status" },
+                { title: "Recon" },
+                { title: "Gross", alignment: "end" },
+                { title: "Fees", alignment: "end" },
+                { title: "Refunds", alignment: "end" },
+                { title: "Adjustments", alignment: "end" },
+                { title: `Net${currency ? ` (${currency})` : ""}`, alignment: "end" },
+                { title: "Variance", alignment: "end" },
+              ]}
+            >
+              {payouts.map((payout, index) => (
+                <IndexTable.Row id={payout.id} key={payout.id} position={index}>
+                  <IndexTable.Cell>{payout.payoutDate}</IndexTable.Cell>
+                  <IndexTable.Cell>
+                    <Badge tone={PAYOUT_TONES[payout.status]}>{payout.status}</Badge>
+                  </IndexTable.Cell>
+                  <IndexTable.Cell>
+                    <Badge tone={RECON_TONES[payout.reconStatus]}>{payout.reconStatus}</Badge>
+                  </IndexTable.Cell>
+                  <AmountCell value={payout.computed?.gross} />
+                  <AmountCell value={payout.computed?.fees} />
+                  <AmountCell value={payout.computed?.refunds} />
+                  <AmountCell value={payout.computed?.adjustments} />
+                  <AmountCell value={payout.net} />
+                  <AmountCell
+                    value={
+                      payout.variance && /[1-9]/.test(payout.variance) ? payout.variance : null
+                    }
+                  />
+                </IndexTable.Row>
+              ))}
+            </IndexTable>
+          )}
+        </Card>
+        {page.current > 1 || page.hasNext ? (
+          <InlineStack align="center">
+            <Pagination
+              hasPrevious={page.current > 1}
+              onPrevious={() => setParam("page", String(page.current - 1))}
+              hasNext={page.hasNext}
+              onNext={() => setParam("page", String(page.current + 1))}
+            />
+          </InlineStack>
+        ) : null}
       </BlockStack>
     </Page>
+  );
+}
+
+function AmountCell({ value }: { value: string | null | undefined }) {
+  return (
+    <IndexTable.Cell>
+      <Text as="span" alignment="end" numeric>
+        {value ?? ""}
+      </Text>
+    </IndexTable.Cell>
   );
 }
