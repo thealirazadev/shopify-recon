@@ -364,12 +364,19 @@ payout_date,payout_reference,account,description,debit,credit,currency
 ```
 
 - `payout_reference` is `PO-<payoutDate>-<n>` (n disambiguates multiple payouts on one date).
-- An adjustments row appears only when nonzero, as a debit when negative and a credit when
-  positive; a failed or canceled payout produces no rows.
+- Rows, in order: Shopify Clearing (gross sales, credit), Payment Processing Fees (debit),
+  Refunds (debit), Shopify Adjustments, Reconciliation Variance, Bank (the deposit Shopify
+  reported, debit). A row appears only when its amount is nonzero, as a debit when it reduces
+  the deposit and a credit when it adds to it. A failed or canceled payout produces no rows.
+- A nonzero `varianceMinor` is booked to Reconciliation Variance (debit when the lines add up to
+  more than was deposited, credit when less), so the bank row always matches the bank statement
+  and the difference stays visible. With it booked, a set fails the balance assertion only when
+  a line's net is not its amount minus its fee.
 - Amounts are exact decimal strings from minor units in the payout currency (zero-decimal
   currencies render without a decimal point). Empty cell, not `0.00`, on the unused side.
-- Formula-injection guard: any cell that would start with `=`, `+`, `-`, or `@` is prefixed
-  with `'`.
+- Formula-injection guard: any cell that would start with `=`, `+`, `-`, `@`, a tab, or a
+  carriage return is prefixed with `'`. Cells holding a comma, quote, or line break are quoted.
+  Lines end in CRLF.
 - Range exports concatenate row sets ordered by `payoutDate` and append a final comment line
   `# skipped N pending payouts` only when N > 0.
 

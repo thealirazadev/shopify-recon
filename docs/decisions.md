@@ -155,3 +155,15 @@ app runs on React Router 7 in framework mode with `@shopify/shopify-app-react-ro
 routes stay through `app/routes.ts`, so every URL is unchanged, and token exchange is now the
 package default rather than an opt-in flag. The adapter's `AppProvider` loads App Bridge only,
 so `app/routes/app.tsx` nests Polaris React's provider inside it.
+
+## 15. The journal books the reported deposit and a variance account
+
+The bank row in each CSV set is the amount Shopify actually deposited, because that is the
+figure an accountant matches against the bank statement. A payout whose lines do not add up to
+it would then never balance, and refusing to export exactly the payouts that need a look would
+help nobody, so a nonzero `varianceMinor` goes to its own Reconciliation Variance row. The
+difference is booked in plain sight rather than absorbed into fees or adjustments, and the
+balance assertion keeps its teeth: with the variance booked, a set still fails only when a line's
+net is not its amount minus its fee. For the breakdown to describe the net at all, every total
+counts amounts and fees are summed once across all lines, so a dispute fee is not subtracted a
+second time inside adjustments.

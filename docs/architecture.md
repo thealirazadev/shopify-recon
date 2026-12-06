@@ -214,8 +214,7 @@ Admin API calls; only rows whose date moves are written).
 
 ## Folder and file tree
 
-This is the target layout. The export routes and `csv.server.ts` are not built yet (see the
-README's Status section).
+Every file below exists.
 
 ```
 shopify-recon/
@@ -224,6 +223,7 @@ shopify-recon/
     root.tsx                      Document shell, ErrorBoundary (own Polaris provider)
     routes.ts                     File-based route config (flatRoutes)
     components/payout-ui.tsx      Status badges and amount cells shared by the payout screens
+    components/use-csv-download.ts   Fetches an export with the session token and saves it
     routes/
       _index/, auth.$.tsx, auth.login/   Landing + OAuth routes, as in shopify-bulk-editor
       webhooks.tsx                HMAC verify + topic dispatch
