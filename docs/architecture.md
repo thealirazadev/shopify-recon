@@ -212,8 +212,8 @@ Admin API calls; only rows whose date moves are written).
 
 ## Folder and file tree
 
-This is the target layout. The payout detail and export routes and `csv.server.ts` are not
-built yet (see the README's Status section).
+This is the target layout. The export routes and `csv.server.ts` are not built yet (see the
+README's Status section).
 
 ```
 shopify-recon/
@@ -221,6 +221,7 @@ shopify-recon/
     entry.server.tsx              Server entry (embedding headers, poller bootstrap)
     root.tsx                      Document shell, ErrorBoundary (own Polaris provider)
     routes.ts                     File-based route config (flatRoutes)
+    components/payout-ui.tsx      Status badges and amount cells shared by the payout screens
     routes/
       _index/, auth.$.tsx, auth.login/   Landing + OAuth routes, as in shopify-bulk-editor
       webhooks.tsx                HMAC verify + topic dispatch
@@ -239,6 +240,7 @@ shopify-recon/
       rollup.ts                   Payout totals, variance, recon status (pure)
       anomalies.ts                Discrepancy rules (pure)
       payout-list.ts              Payout list filters, query shape, row summary (pure)
+      payout-detail.ts            Line filters, reported breakdown, line summary (pure)
       discrepancy-queue.ts        Resolve/reopen/annotate rules, subject labels (pure)
       settings.ts                 Settings limits and percent/currency conversions (pure)
       csv.server.ts               Journal CSV rows, balance assertion, injection guard
