@@ -1,4 +1,4 @@
-import type { AdminApiContext } from "@shopify/shopify-app-remix/server";
+import type { AdminApiContext } from "@shopify/shopify-app-react-router/server";
 
 import { UpstreamError } from "~/lib/errors";
 import { logger } from "~/lib/logger.server";
@@ -87,7 +87,7 @@ export interface TransportFailure {
  */
 export function classifyTransportError(error: unknown): TransportFailure {
   // authenticate.admin turns an expired session into a thrown Response (a
-  // redirect or a 401) for Remix to return; retrying cannot change that.
+  // redirect or a 401) for React Router to return; retrying cannot change that.
   if (error instanceof Response) {
     return { retryable: false, status: error.status, retryAfterMs: null };
   }
@@ -192,7 +192,7 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
- * Adapts the Shopify Remix admin context to the executor the client drives.
+ * Adapts the Shopify app package's admin context to the executor the client drives.
  * The library throws on a response that carries GraphQL errors; that body is
  * returned instead, so throttling and rejected queries are handled the same
  * way whichever executor is in use. Every request is bounded by a timeout.

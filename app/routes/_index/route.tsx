@@ -1,5 +1,5 @@
-import type { LoaderFunctionArgs } from "@remix-run/node";
-import { redirect } from "@remix-run/node";
+import type { LoaderFunctionArgs } from "react-router";
+import { redirect } from "react-router";
 
 // Non-embedded landing route. Shopify opens the app with a shop query param
 // even outside the embedded frame; forward straight into OAuth/the embedded

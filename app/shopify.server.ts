@@ -1,6 +1,6 @@
 import "./lib/env.server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
-import { ApiVersion, AppDistribution, shopifyApp } from "@shopify/shopify-app-remix/server";
+import { ApiVersion, AppDistribution, shopifyApp } from "@shopify/shopify-app-react-router/server";
 
 import db from "./db.server";
 
@@ -16,9 +16,7 @@ const shopify = shopifyApp({
   // Webhook subscriptions live in shopify.app.toml only (app-specific
   // subscriptions, applied by `shopify app deploy`). Registering the same
   // topics per shop in afterAuth as well would deliver each event twice.
-  future: {
-    unstable_newEmbeddedAuthStrategy: true,
-  },
+  // Token exchange (the embedded auth strategy) is the package default.
 });
 
 export default shopify;

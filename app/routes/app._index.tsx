@@ -1,6 +1,5 @@
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
-import { json } from "@remix-run/node";
-import { useFetcher, useLoaderData } from "@remix-run/react";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { data, useFetcher, useLoaderData } from "react-router";
 import { Banner, BlockStack, Card, EmptyState, Page, Text } from "@shopify/polaris";
 
 import db from "~/db.server";
@@ -20,10 +19,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   // A run left `running` by a crashed process is not in progress, and must not
   // sit on the manual trigger until the next poll supersedes it.
-  return json({
+  return {
     activeRun: liveRun(runs),
     lastRun: runs.find((run) => run.status !== "running") ?? null,
-  });
+  };
 }
 
 /**
@@ -37,19 +36,19 @@ export async function action({ request }: ActionFunctionArgs) {
   const form = await request.formData();
 
   if (form.get("intent") !== "syncNow") {
-    return json(apiError("INVALID_INPUT", "Unknown action.", requestId), { status: 400 });
+    return data(apiError("INVALID_INPUT", "Unknown action.", requestId), { status: 400 });
   }
 
   try {
     const runId = await startRun(adminExecutor(admin), session.shop, "manual");
 
     if (!runId) {
-      return json(apiError("CONFLICT", "A sync is already in progress", requestId), {
+      return data(apiError("CONFLICT", "A sync is already in progress", requestId), {
         status: 409,
       });
     }
 
-    return json({ ok: true, runId });
+    return { ok: true, runId };
   } catch (error) {
     logger.error("sync.manual_failed", {
       shop: session.shop,
@@ -57,7 +56,7 @@ export async function action({ request }: ActionFunctionArgs) {
       error: error instanceof Error ? error.message : String(error),
     });
 
-    return json(apiError("INTERNAL", "Could not start a sync. Try again in a moment.", requestId), {
+    return data(apiError("INTERNAL", "Could not start a sync. Try again in a moment.", requestId), {
       status: 500,
     });
   }

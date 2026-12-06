@@ -1,8 +1,9 @@
 # dependencies
 node_modules/
 
-# remix / vite build output
+# react router / vite build output
 /build/
+.react-router/
 /public/build/
 .cache/
 .vite/
