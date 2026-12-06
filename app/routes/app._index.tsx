@@ -9,7 +9,6 @@ import {
   useSearchParams,
 } from "react-router";
 import {
-  Badge,
   Banner,
   BlockStack,
   Card,
@@ -23,6 +22,7 @@ import {
   TextField,
 } from "@shopify/polaris";
 
+import { AmountCell, isNonzero, PayoutStatusBadge, ReconBadge } from "~/components/payout-ui";
 import db from "~/db.server";
 import { apiError, newRequestId } from "~/lib/errors";
 import { logger } from "~/lib/logger.server";
@@ -105,18 +105,6 @@ export async function action({ request }: ActionFunctionArgs) {
     });
   }
 }
-
-const RECON_TONES: Record<string, "success" | "info" | "critical" | undefined> = {
-  reconciled: "success",
-  pending: "info",
-  variance: "critical",
-};
-
-const PAYOUT_TONES: Record<string, "attention" | "critical" | undefined> = {
-  scheduled: "attention",
-  in_transit: "attention",
-  failed: "critical",
-};
 
 const POLL_MS = 3000;
 
@@ -241,23 +229,21 @@ export default function PayoutList() {
             >
               {payouts.map((payout, index) => (
                 <IndexTable.Row id={payout.id} key={payout.id} position={index}>
-                  <IndexTable.Cell>{payout.payoutDate}</IndexTable.Cell>
                   <IndexTable.Cell>
-                    <Badge tone={PAYOUT_TONES[payout.status]}>{payout.status}</Badge>
+                    <Link to={`/app/payouts/${payout.id}`}>{payout.payoutDate}</Link>
                   </IndexTable.Cell>
                   <IndexTable.Cell>
-                    <Badge tone={RECON_TONES[payout.reconStatus]}>{payout.reconStatus}</Badge>
+                    <PayoutStatusBadge status={payout.status} />
+                  </IndexTable.Cell>
+                  <IndexTable.Cell>
+                    <ReconBadge status={payout.reconStatus} />
                   </IndexTable.Cell>
                   <AmountCell value={payout.computed?.gross} />
                   <AmountCell value={payout.computed?.fees} />
                   <AmountCell value={payout.computed?.refunds} />
                   <AmountCell value={payout.computed?.adjustments} />
                   <AmountCell value={payout.net} />
-                  <AmountCell
-                    value={
-                      payout.variance && /[1-9]/.test(payout.variance) ? payout.variance : null
-                    }
-                  />
+                  <AmountCell value={isNonzero(payout.variance) ? payout.variance : null} />
                 </IndexTable.Row>
               ))}
             </IndexTable>
@@ -275,15 +261,5 @@ export default function PayoutList() {
         ) : null}
       </BlockStack>
     </Page>
-  );
-}
-
-function AmountCell({ value }: { value: string | null | undefined }) {
-  return (
-    <IndexTable.Cell>
-      <Text as="span" alignment="end" numeric>
-        {value ?? ""}
-      </Text>
-    </IndexTable.Cell>
   );
 }
