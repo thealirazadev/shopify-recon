@@ -23,6 +23,7 @@ import {
 } from "@shopify/polaris";
 
 import { AmountCell, isNonzero, PayoutStatusBadge, ReconBadge } from "~/components/payout-ui";
+import { useCsvDownload } from "~/components/use-csv-download";
 import db from "~/db.server";
 import { apiError, newRequestId } from "~/lib/errors";
 import { logger } from "~/lib/logger.server";
@@ -114,6 +115,7 @@ export default function PayoutList() {
   const fetcher = useFetcher<typeof action>();
   const revalidator = useRevalidator();
   const [searchParams, setSearchParams] = useSearchParams();
+  const csv = useCsvDownload();
   const failure = fetcher.data && "error" in fetcher.data ? fetcher.data.error : null;
   const busy = fetcher.state !== "idle" || Boolean(activeRun);
   const filtered = Boolean(filters.reconStatus || filters.from || filters.to);
@@ -142,6 +144,18 @@ export default function PayoutList() {
         disabled: busy,
         onAction: () => fetcher.submit({ intent: "syncNow" }, { method: "post" }),
       }}
+      secondaryActions={[
+        {
+          content: "Export CSV",
+          loading: csv.busy,
+          disabled: !filters.from || !filters.to || csv.busy,
+          helpText: "Exports every reconciled payout between the From and To dates.",
+          onAction: () =>
+            csv.download(
+              `/app/export?${new URLSearchParams({ from: filters.from ?? "", to: filters.to ?? "" })}`,
+            ),
+        },
+      ]}
     >
       <BlockStack gap="400">
         {failure ? (

@@ -29,6 +29,7 @@ import {
   PayoutStatusBadge,
   ReconBadge,
 } from "~/components/payout-ui";
+import { useCsvDownload } from "~/components/use-csv-download";
 import db from "~/db.server";
 import { apiError, newRequestId } from "~/lib/errors";
 import {
@@ -112,6 +113,7 @@ const BREAKDOWN = [
 export default function PayoutDetail() {
   const { filters, payout, reported, lines, counts, page } = useLoaderData<typeof loader>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const csv = useCsvDownload();
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
 
   const setParam = (key: string, value: string | null) => {
@@ -126,6 +128,14 @@ export default function PayoutDetail() {
     <Page
       backAction={{ content: "Payouts", url: "/app" }}
       title={`Payout ${payout.payoutDate}`}
+      primaryAction={{
+        content: "Export CSV",
+        loading: csv.busy,
+        disabled: payout.reconStatus === "pending" || csv.busy,
+        helpText:
+          payout.reconStatus === "pending" ? "Available once the payout is reconciled." : undefined,
+        onAction: () => csv.download(`/app/payouts/${payout.id}/export`),
+      }}
       titleMetadata={
         <InlineStack gap="200">
           <PayoutStatusBadge status={payout.status} />
