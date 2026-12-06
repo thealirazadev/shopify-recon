@@ -78,7 +78,7 @@ function totalsFor(payout: RollupPayout, lines: ReadonlyArray<RollupLine>): Roll
     computedGrossMinor: sumOf(payout.currency, charges, (line) => line.amountMinor),
     computedFeesMinor: sumOf(payout.currency, lines, (line) => line.feeMinor),
     computedRefundsMinor: sumOf(payout.currency, refunds, (line) => line.amountMinor),
-    computedAdjustmentsMinor: sumOf(payout.currency, adjustments, (line) => line.netMinor),
+    computedAdjustmentsMinor: sumOf(payout.currency, adjustments, (line) => line.amountMinor),
     computedNetMinor,
     varianceMinor: computedNetMinor - payout.netMinor,
   };

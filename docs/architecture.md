@@ -77,9 +77,11 @@ never destroys it.
 Per payout, from its local balance transactions, in integer minor units: `computedGrossMinor`
 = sum of `amountMinor` over `charge` lines; `computedFeesMinor` = sum of `feeMinor` over all
 lines; `computedRefundsMinor` = sum of `amountMinor` over `refund` lines (negative);
-`computedAdjustmentsMinor` = sum of `netMinor` over adjustment-category lines;
+`computedAdjustmentsMinor` = sum of `amountMinor` over adjustment-category lines;
 `computedNetMinor` = sum of `netMinor` over all lines; `varianceMinor` = `computedNetMinor -
-netMinor` (reported deposit).
+netMinor` (reported deposit). Every breakdown total uses `amountMinor` and fees are summed once,
+so gross - fees + refunds + adjustments equals the computed net whenever each line satisfies
+`amountMinor - feeMinor == netMinor`; a dispute fee is counted in fees, not again in adjustments.
 
 | `reconStatus` | Condition |
 | --- | --- |

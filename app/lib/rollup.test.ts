@@ -109,11 +109,28 @@ describe("rollupPayout", () => {
       computedGrossMinor: 15_000n,
       computedFeesMinor: 1_975n,
       computedRefundsMinor: 0n,
-      computedAdjustmentsMinor: -3_000n,
+      computedAdjustmentsMinor: -1_500n,
       computedNetMinor: 11_525n,
       varianceMinor: 0n,
     });
     expect(result.reconStatus).toBe("reconciled");
+  });
+
+  it("breaks the net down exactly, including a fee on an adjustment line", () => {
+    const lines = [
+      line(),
+      line({ type: "refund", amountMinor: -2_000n, feeMinor: -60n, netMinor: -1_940n }),
+      line({ type: "dispute", amountMinor: -1_500n, feeMinor: 1_500n, netMinor: -3_000n }),
+    ];
+    const { totals } = rollupPayout(payout({ netMinor: 4_760n }), lines);
+
+    expect(totals).not.toBeNull();
+    expect(
+      totals!.computedGrossMinor -
+        totals!.computedFeesMinor +
+        totals!.computedRefundsMinor +
+        totals!.computedAdjustmentsMinor,
+    ).toBe(totals!.computedNetMinor);
   });
 
   it("leaves a line in another currency out of the sums and never reconciles", () => {
