@@ -147,3 +147,11 @@ for each test, with a fresh Prisma client per test. The correctness claims are a
 effects across transactions (idempotency, crash recovery, claims and supersedes), which a mocked
 Prisma client cannot prove. Only the GraphQL executor is stubbed, with hand-written fixture
 pages, so no test touches the network.
+
+## 14. React Router 7 instead of Remix 2
+
+Remix 2 is in maintenance and pins an old `turbo-stream` that cannot take its security fix. The
+app runs on React Router 7 in framework mode with `@shopify/shopify-app-react-router`. Flat file
+routes stay through `app/routes.ts`, so every URL is unchanged, and token exchange is now the
+package default rather than an opt-in flag. The adapter's `AppProvider` loads App Bridge only,
+so `app/routes/app.tsx` nests Polaris React's provider inside it.

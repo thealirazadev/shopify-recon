@@ -6,7 +6,8 @@ the sync engine, the matching pipeline, money and timezone handling, and the inv
 
 ## App flow
 
-1. **Install / OAuth** - `@shopify/shopify-app-remix` handles OAuth and persists the session
+1. **Install / OAuth** - `@shopify/shopify-app-react-router` handles install (token exchange when embedded, OAuth
+   from the login page) and persists the session
    via the Prisma session storage adapter. Scopes: `read_orders,read_shopify_payments_payouts`.
    First authenticated load fetches the shop's payout currency and IANA timezone into `Shop`.
 2. **Embedded app** - Runs inside Shopify Admin behind App Bridge; every `app.*` route
@@ -217,8 +218,9 @@ This is the target layout. The payout detail, export, discrepancy, and settings 
 ```
 shopify-recon/
   app/
-    entry.server.tsx              Remix server entry (embedding headers, poller bootstrap)
-    root.tsx                      App Bridge + Polaris AppProvider, ErrorBoundary
+    entry.server.tsx              Server entry (embedding headers, poller bootstrap)
+    root.tsx                      Document shell, ErrorBoundary (own Polaris provider)
+    routes.ts                     File-based route config (flatRoutes)
     routes/
       _index/, auth.$.tsx, auth.login/   Landing + OAuth routes, as in shopify-bulk-editor
       webhooks.tsx                HMAC verify + topic dispatch
@@ -254,11 +256,11 @@ shopify-recon/
 ## Tech stack with rationale
 
 Same core stack as `shopify-bulk-editor`; exact versions pinned at install time, lockfile
-committed. Node 22 in CI (`engines` allows 18.20 and later); Shopify CLI for dev tunneling.
+committed. Node 22 in CI and in `engines`; Shopify CLI for dev tunneling.
 
-- **Remix 2 (Vite) + TypeScript 5 (strict)** - Loader/action model fits per-request Shopify
-  auth; the official Shopify package targets it.
-- **@shopify/shopify-app-remix** - OAuth, session token validation, and webhook HMAC
+- **React Router 7 (framework mode, Vite) + TypeScript 5 (strict)** - Loader/action model fits
+  per-request Shopify auth; the official Shopify package and app template target it.
+- **@shopify/shopify-app-react-router** - OAuth, token exchange, session token validation, and webhook HMAC
   verification (subscriptions are declared in `shopify.app.toml`). **@shopify/polaris + @shopify/app-bridge-react** - native Admin look, embedded
   framing. No hand-rolled auth, no other UI framework.
 - **Prisma + SQLite** - First-class session adapter; the mirror tables need nothing beyond a
@@ -362,12 +364,12 @@ Everything is keyed by `shop`; no cross-shop reads exist.
 - **Derived state** - Match fields, rollup columns, `reconStatus`: recomputed from the mirror.
 - **Operator state** - `Discrepancy` status/notes, `Shop` settings: the only human-edited rows.
 - **Sync state** - `SyncCursor` watermarks and `SyncRun` rows; a restart loses nothing.
-- **UI state** - Remix loaders per request; the sync banner polls its loader; no client store.
+- **UI state** - Route loaders per request; the sync banner polls its loader; no client store.
 
 ## External dependencies
 
 Shopify Admin GraphQL API (version pinned in `shopify.server.ts`, upgraded deliberately);
-OAuth and webhooks via `@shopify/shopify-app-remix`; Shopify CLI tunneling in dev only;
+OAuth and webhooks via `@shopify/shopify-app-react-router`; Shopify CLI tunneling in dev only;
 SQLite via `DATABASE_URL` (the provider itself is set in `prisma/schema.prisma`).
 
 ## Required environment variables

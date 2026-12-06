@@ -45,8 +45,8 @@ gateways other than Shopify Payments.
 
 ## Stack
 
-- Remix (Vite) + TypeScript (strict), embedded via App Bridge, UI in Polaris
-- @shopify/shopify-app-remix for OAuth, session storage, and webhook verification
+- React Router 7 (framework mode, Vite) + TypeScript (strict), embedded via App Bridge, UI in Polaris
+- @shopify/shopify-app-react-router for OAuth and token exchange, session storage, and webhook verification
 - Prisma with SQLite (the datasource provider is fixed in `prisma/schema.prisma`; moving to
   PostgreSQL means changing that provider and regenerating the migrations, not only
   `DATABASE_URL`)
@@ -55,7 +55,7 @@ gateways other than Shopify Payments.
 
 ## Quick start
 
-Requires Node.js 18.20 or later, the Shopify CLI, and a Partner app with a development store.
+Requires Node.js 22 or later, the Shopify CLI, and a Partner app with a development store.
 
 ```sh
 npm install
