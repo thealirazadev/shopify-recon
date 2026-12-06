@@ -212,8 +212,8 @@ Admin API calls; only rows whose date moves are written).
 
 ## Folder and file tree
 
-This is the target layout. The payout detail, export, discrepancy, and settings routes and
-`csv.server.ts` are not built yet (see the README's Status section).
+This is the target layout. The payout detail and export routes and `csv.server.ts` are not
+built yet (see the README's Status section).
 
 ```
 shopify-recon/
@@ -225,7 +225,7 @@ shopify-recon/
       _index/, auth.$.tsx, auth.login/   Landing + OAuth routes, as in shopify-bulk-editor
       webhooks.tsx                HMAC verify + topic dispatch
       app.tsx                     Embedded layout: authenticate.admin, NavMenu
-      app._index.tsx              Payout list: status filters, sync banner, sync-now action
+      app._index.tsx              Payout list: status and date filters, sync banner, sync-now action
       app.payouts.$id.tsx         Payout detail: rollup card, line-by-line table
       app.payouts.$id.export.tsx  Resource route: single-payout journal CSV
       app.export.tsx              Resource route: date-range journal CSV
@@ -238,6 +238,7 @@ shopify-recon/
       match.ts                    Matching pipeline stages and states (pure)
       rollup.ts                   Payout totals, variance, recon status (pure)
       anomalies.ts                Discrepancy rules (pure)
+      payout-list.ts              Payout list filters, query shape, row summary (pure)
       discrepancy-queue.ts        Resolve/reopen/annotate rules, subject labels (pure)
       settings.ts                 Settings limits and percent/currency conversions (pure)
       csv.server.ts               Journal CSV rows, balance assertion, injection guard
