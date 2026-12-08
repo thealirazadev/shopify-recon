@@ -1,4 +1,4 @@
-import type { BalanceTransaction, Payout, Prisma } from "@prisma/client";
+import type { BalanceTransaction, Payout } from "@prisma/client";
 
 import db from "~/db.server";
 import type { Anomaly, ReconSettings } from "~/lib/anomalies";
@@ -31,9 +31,19 @@ import { rollupPayout } from "~/lib/rollup";
 // unchanged mirror leaves every Payout and BalanceTransaction row untouched,
 // updatedAt included. The pass holds no lock of its own: it runs inside a
 // claimed sync run, which is already the only writer for the shop.
+//
+// Writes commit in transactions of at most RECON_WRITE_CHUNK rows. Every value
+// written is re-derived from the mirror on each pass, so a pass interrupted
+// between two chunks loses nothing: the next one writes what is still out of
+// date. One transaction per batch would grow with the shop, and the first pass
+// over a large mirror, where every line changes, would outlive Prisma's
+// transaction timeout and fail the same way on every run.
 
-/** Payouts processed per batch; each batch commits in one transaction. */
+/** Payouts processed per batch. */
 export const RECON_PAYOUT_BATCH = 100;
+
+/** Most rows written in one transaction. */
+export const RECON_WRITE_CHUNK = 200;
 
 /** Upper bound on an `in` list, kept well under SQLite's bound-parameter limit. */
 const IN_CHUNK = 500;
@@ -264,16 +274,20 @@ async function reconcilePayoutBatch(
     );
   }
 
-  if (writes.lines.length > 0 || writes.payouts.length > 0) {
-    await db.$transaction(async (tx) => {
-      for (const write of writes.lines) {
-        await tx.balanceTransaction.update({ where: { id: write.id }, data: write.data });
-      }
+  // Lines first, so a payout's new status is never committed ahead of the
+  // match states it was computed from.
+  for (const chunk of chunks(writes.lines, RECON_WRITE_CHUNK)) {
+    await db.$transaction(
+      chunk.map((write) =>
+        db.balanceTransaction.update({ where: { id: write.id }, data: write.data }),
+      ),
+    );
+  }
 
-      for (const write of writes.payouts) {
-        await tx.payout.update({ where: { id: write.id }, data: write.data });
-      }
-    });
+  for (const chunk of chunks(writes.payouts, RECON_WRITE_CHUNK)) {
+    await db.$transaction(
+      chunk.map((write) => db.payout.update({ where: { id: write.id }, data: write.data })),
+    );
   }
 
   summary.linesUpdated += writes.lines.length;
@@ -381,26 +395,31 @@ async function applyDiscrepancies(
   });
   const plan = planDiscrepancies(stored, anomalies, now);
 
-  await db.$transaction(async (tx: Prisma.TransactionClient) => {
-    for (const row of plan.create) {
-      await tx.discrepancy.create({
-        data: { shop, ...row, status: "open", firstSeenAt: now, lastSeenAt: now },
-      });
-    }
+  // A pass cut short between chunks converges on the next one: the plan is
+  // re-derived from the stored rows, and the unique key turns a create that
+  // already landed into an update.
+  for (const chunk of chunks(plan.create, RECON_WRITE_CHUNK)) {
+    await db.$transaction(
+      chunk.map((row) =>
+        db.discrepancy.create({
+          data: { shop, ...row, status: "open", firstSeenAt: now, lastSeenAt: now },
+        }),
+      ),
+    );
+  }
 
-    for (const row of plan.update) {
-      await tx.discrepancy.update({ where: { id: row.id }, data: row.data });
-    }
+  for (const chunk of chunks(plan.update, RECON_WRITE_CHUNK)) {
+    await db.$transaction(
+      chunk.map((row) => db.discrepancy.update({ where: { id: row.id }, data: row.data })),
+    );
+  }
 
-    if (plan.autoResolve.length > 0) {
-      for (const chunk of chunks(plan.autoResolve, IN_CHUNK)) {
-        await tx.discrepancy.updateMany({
-          where: { shop, id: { in: chunk }, status: "open" },
-          data: { status: "auto_resolved", resolvedAt: now },
-        });
-      }
-    }
-  });
+  for (const chunk of chunks(plan.autoResolve, IN_CHUNK)) {
+    await db.discrepancy.updateMany({
+      where: { shop, id: { in: chunk }, status: "open" },
+      data: { status: "auto_resolved", resolvedAt: now },
+    });
+  }
 
   summary.discrepanciesOpened = plan.create.length;
   summary.discrepanciesRefreshed = plan.update.length;

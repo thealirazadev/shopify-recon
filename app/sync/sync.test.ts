@@ -1143,4 +1143,94 @@ describe("reconciliation pass", () => {
       subjectId: refundLine.id,
     });
   });
+
+  it("commits a large first pass in bounded transactions", async () => {
+    await freshEngine();
+
+    const { reconcileShop, RECON_WRITE_CHUNK } = await import("./recon.server");
+    const issuedAt = new Date("2026-07-24T13:00:00Z");
+    const lines = RECON_WRITE_CHUNK * 3;
+
+    await db.shop.create({ data: { shop: SHOP, currency: "USD", ianaTimezone: "UTC" } });
+    await db.payout.create({
+      data: {
+        id: "payout-big",
+        shop: SHOP,
+        shopifyGid: "gid://shopify/ShopifyPaymentsPayout/77",
+        legacyId: "77",
+        status: "paid",
+        currency: "USD",
+        netMinor: BigInt(lines) * 941n,
+        issuedAt,
+        payoutDate: "2026-07-24",
+        summaryJson: "{}",
+        transactionsSyncedAt: issuedAt,
+      },
+    });
+    await db.balanceTransaction.createMany({
+      data: Array.from({ length: lines }, (_, index) => ({
+        shop: SHOP,
+        shopifyGid: `gid://shopify/ShopifyPaymentsBalanceTransaction/big-${index}`,
+        payoutId: "payout-big",
+        type: "charge",
+        currency: "USD",
+        transactionDate: issuedAt,
+        amountMinor: 1000n,
+        feeMinor: 59n,
+        netMinor: 941n,
+      })),
+    });
+
+    // Counts the writes each transaction carries. One transaction holding every
+    // write of a big first pass outlives Prisma's transaction timeout and fails
+    // the run on every retry, so the pass never completes for a large shop.
+    const sizes: number[] = [];
+    const original = db.$transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+
+    vi.spyOn(db, "$transaction").mockImplementation(((input: unknown, ...rest: unknown[]) => {
+      if (Array.isArray(input)) {
+        sizes.push(input.length);
+
+        return original(input, ...rest);
+      }
+
+      let writes = 0;
+      const work = input as (tx: unknown) => Promise<unknown>;
+
+      return original(
+        async (tx: Record<string, unknown>) => {
+          const counted = new Proxy(tx, {
+            get(target, model) {
+              const delegate = target[model as string];
+
+              if (!delegate || typeof delegate !== "object") return delegate;
+
+              return new Proxy(delegate as Record<string, unknown>, {
+                get(inner, method) {
+                  const value = inner[method as string];
+
+                  if (typeof value !== "function") return value;
+                  if (/^(create|update|delete|upsert)/.test(String(method))) writes += 1;
+
+                  return value.bind(inner);
+                },
+              });
+            },
+          });
+          const result = await work(counted);
+
+          sizes.push(writes);
+
+          return result;
+        },
+        ...rest,
+      );
+    }) as typeof db.$transaction);
+
+    await reconcileShop(SHOP, { now: new Date("2026-08-01T00:00:00Z") });
+
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(RECON_WRITE_CHUNK);
+    expect(await db.balanceTransaction.count({ where: { matchReason: "no_source" } })).toBe(lines);
+    expect(await db.discrepancy.count({ where: { type: "unmatched_transaction" } })).toBe(lines);
+  });
 });

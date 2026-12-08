@@ -112,9 +112,12 @@ table lives in `app/lib/discrepancies.ts` (pure); `app/sync/recon.server.ts` app
 
 **The pass.** `reconcileShop` runs inside the claimed sync run, after the targeted order fetch
 and before the run is marked `completed`. It walks payouts in batches of 100, loads each batch's
-lines and their shop-scoped counterparts, and commits changed match and rollup columns in one
-transaction per batch; unchanged rows are not written, so a pass over an unchanged mirror leaves
-`updatedAt` alone. `reconciledAt` is stamped when a payout first becomes `reconciled` and cleared
+lines and their shop-scoped counterparts, and commits changed match and rollup columns, lines
+before payouts, in transactions of at most 200 rows, so the first pass over a large mirror never
+holds one transaction long enough to hit the database's transaction timeout. Discrepancy writes
+are chunked the same way. Every value is re-derived on each pass, so a pass cut short between
+chunks is completed by the next one. Unchanged rows are not written, so a pass over an unchanged
+mirror leaves `updatedAt` alone. `reconciledAt` is stamped when a payout first becomes `reconciled` and cleared
 if it leaves that state. Aging candidates are paged by id. A failure fails the run; the synced
 pages stay committed and the next run repeats the pass from scratch.
 
