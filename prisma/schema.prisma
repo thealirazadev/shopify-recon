@@ -10,21 +10,25 @@ datasource db {
 // Required by the Prisma session storage adapter. Fields match the adapter's
 // expected shape; do not rename them.
 model Session {
-  id            String    @id
-  shop          String
-  state         String
-  isOnline      Boolean   @default(false)
-  scope         String?
-  expires       DateTime?
-  accessToken   String
-  userId        BigInt?
-  firstName     String?
-  lastName      String?
-  email         String?
-  accountOwner  Boolean   @default(false)
-  locale        String?
-  collaborator  Boolean?  @default(false)
-  emailVerified Boolean?  @default(false)
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  // Expiring offline tokens (future.expiringOfflineAccessTokens) store their
+  // refresh token here.
+  refreshToken        String?
+  refreshTokenExpires DateTime?
 }
 
 // SQLite has no Prisma enums, so every status/type field below is a string

@@ -17,6 +17,14 @@ const shopify = shopifyApp({
   // subscriptions, applied by `shopify app deploy`). Registering the same
   // topics per shop in afterAuth as well would deliver each event twice.
   // Token exchange (the embedded auth strategy) is the package default.
+  // Apps created on or after 2026-12-01 must use expiring offline tokens.
+  // The package stores the refresh token with the session and renews the
+  // access token when it is within 5 minutes of expiry, for both
+  // authenticate.admin and unauthenticated.admin. Shops installed before
+  // this flag keep their non-expiring token until they reinstall.
+  future: {
+    expiringOfflineAccessTokens: true,
+  },
 });
 
 export default shopify;

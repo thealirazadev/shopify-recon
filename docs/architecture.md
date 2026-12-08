@@ -7,7 +7,10 @@ the sync engine, the matching pipeline, money and timezone handling, and the inv
 ## App flow
 
 1. **Install / OAuth** - `@shopify/shopify-app-react-router` handles install (token exchange when embedded, OAuth
-   from the login page) and persists the session
+   from the login page) and persists the session. Offline tokens are the expiring kind
+   (`future.expiringOfflineAccessTokens`): the session also stores a refresh token, and the package
+   renews the access token shortly before it expires, including for the background poller's
+   `unauthenticated.admin` calls
    via the Prisma session storage adapter. Scopes: `read_orders,read_shopify_payments_payouts`.
    First authenticated load fetches the shop's payout currency and IANA timezone into `Shop`.
 2. **Embedded app** - Runs inside Shopify Admin behind App Bridge; every `app.*` route
