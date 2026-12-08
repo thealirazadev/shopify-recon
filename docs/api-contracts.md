@@ -215,14 +215,20 @@ HMAC via `authenticate.webhook(request)`; invalid HMAC -> `401`, logged
 `webhook.invalid_hmac`. Unknown topics -> `200`, logged at warn. Handlers are fast and
 side-effect-light: they write a row or delete sessions, never run a sync inline.
 
+The shop and topic headers are not covered by the HMAC, which signs the body only. Before a
+topic that deletes rows runs, the signed body must name the header's shop
+(`myshopify_domain` for `APP_UNINSTALLED`, `shop_domain` for `SHOP_REDACT`); a mismatch is
+answered `200`, logged `webhook.shop_mismatch`, and changes nothing. The checks live in
+`app/lib/webhook-topics.ts`.
+
 | Topic | Handler action |
 | --- | --- |
 | `APP_UNINSTALLED` | Delete the shop's `Session` rows; mark any `running` sync run `failed`. |
-| `APP_SCOPES_UPDATE` | Update stored session scope. |
+| `APP_SCOPES_UPDATE` | Update stored session scope from the payload's `current` list; a payload without a string list is logged `webhook.scopes_unreadable` and ignored. |
 | Payouts topic (per pinned API version) | Record a sync trigger for the shop; the poller loop picks it up within seconds. Idempotent: duplicate deliveries collapse in the claim path. |
 | `CUSTOMERS_DATA_REQUEST` | Log and acknowledge; no customer-identifying data is stored. |
 | `CUSTOMERS_REDACT` | Log and acknowledge; order rows hold no customer fields. |
-| `SHOP_REDACT` | Delete every row for the shop across all tables. |
+| `SHOP_REDACT` | Delete every row for the shop across all tables, in one transaction. |
 
 If the pinned API version exposes no payouts topic, the row is simply never registered and the
 poller carries freshness alone; nothing else changes.

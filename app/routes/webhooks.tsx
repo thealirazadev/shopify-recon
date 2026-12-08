@@ -2,7 +2,7 @@ import type { ActionFunctionArgs } from "react-router";
 
 import db from "~/db.server";
 import { logger } from "~/lib/logger.server";
-import { actionForTopic } from "~/lib/webhook-topics";
+import { actionForTopic, payloadMatchesShop, scopeFromPayload } from "~/lib/webhook-topics";
 import { requestSync } from "~/sync/poller.server";
 import { authenticate } from "~/shopify.server";
 
@@ -28,10 +28,19 @@ export async function action({ request }: ActionFunctionArgs) {
 
   const { topic, shop, payload } = webhook;
 
+  const webhookAction = actionForTopic(topic);
+
   logger.info("webhook.received", { shop, topic });
 
+  if (!payloadMatchesShop(webhookAction, payload, shop)) {
+    // Retrying cannot change a signed body, so acknowledge and do nothing.
+    logger.warn("webhook.shop_mismatch", { shop, topic });
+
+    return new Response(null, { status: 200 });
+  }
+
   try {
-    switch (actionForTopic(topic)) {
+    switch (webhookAction) {
       case "uninstall": {
         await db.session.deleteMany({ where: { shop } });
         await db.syncRun.updateMany({
@@ -43,12 +52,14 @@ export async function action({ request }: ActionFunctionArgs) {
       }
 
       case "update-scope": {
-        const scopes = (payload as { current?: string[] }).current;
+        const scope = scopeFromPayload(payload);
 
-        if (scopes) {
-          await db.session.updateMany({ where: { shop }, data: { scope: scopes.join(",") } });
+        if (scope === null) {
+          logger.warn("webhook.scopes_unreadable", { shop, topic });
+          break;
         }
 
+        await db.session.updateMany({ where: { shop }, data: { scope } });
         break;
       }
 
@@ -70,17 +81,20 @@ export async function action({ request }: ActionFunctionArgs) {
 
       case "shop-redact": {
         // Children before parents: BalanceTransaction references Payout, and
-        // OrderTransaction and Refund reference Order.
-        await db.discrepancy.deleteMany({ where: { shop } });
-        await db.balanceTransaction.deleteMany({ where: { shop } });
-        await db.payout.deleteMany({ where: { shop } });
-        await db.orderTransaction.deleteMany({ where: { shop } });
-        await db.refund.deleteMany({ where: { shop } });
-        await db.order.deleteMany({ where: { shop } });
-        await db.syncRun.deleteMany({ where: { shop } });
-        await db.syncCursor.deleteMany({ where: { shop } });
-        await db.shop.deleteMany({ where: { shop } });
-        await db.session.deleteMany({ where: { shop } });
+        // OrderTransaction and Refund reference Order. One transaction, so a
+        // failure cannot leave half the shop's rows behind; Shopify retries.
+        await db.$transaction([
+          db.discrepancy.deleteMany({ where: { shop } }),
+          db.balanceTransaction.deleteMany({ where: { shop } }),
+          db.payout.deleteMany({ where: { shop } }),
+          db.orderTransaction.deleteMany({ where: { shop } }),
+          db.refund.deleteMany({ where: { shop } }),
+          db.order.deleteMany({ where: { shop } }),
+          db.syncRun.deleteMany({ where: { shop } }),
+          db.syncCursor.deleteMany({ where: { shop } }),
+          db.shop.deleteMany({ where: { shop } }),
+          db.session.deleteMany({ where: { shop } }),
+        ]);
         logger.info("webhook.shop_redacted", { shop, topic });
         break;
       }
