@@ -306,11 +306,13 @@ async function detectAging(
       currency: string;
       amountMinor: bigint;
       processedAt: Date;
+      test: boolean;
     }[] = await db.orderTransaction.findMany({
       where: {
         shop,
         gateway: "shopify_payments",
         status: "success",
+        test: false,
         kind: { in: ["sale", "capture"] },
         processedAt: { lt: cutoff },
         ...(after ? { id: { gt: after } } : {}),
@@ -326,6 +328,7 @@ async function detectAging(
         currency: true,
         amountMinor: true,
         processedAt: true,
+        test: true,
       },
     });
 

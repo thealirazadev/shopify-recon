@@ -38,6 +38,7 @@ const ORDER_NODE_FIELDS = `
     kind
     status
     gateway
+    test
     processedAt
     amountSet { shopMoney { amount currencyCode } }
   }
@@ -75,6 +76,7 @@ interface OrderTransactionNode {
   kind?: string | null;
   status?: string | null;
   gateway?: string | null;
+  test?: boolean | null;
   processedAt?: string | null;
   amountSet?: ShopMoney | null;
 }
@@ -169,6 +171,7 @@ async function upsertOrderTransaction(
     kind: String(node.kind ?? "").toLowerCase(),
     status: String(node.status ?? "").toLowerCase(),
     gateway: node.gateway ?? "",
+    test: node.test === true,
     amountMinor: parseMoney(money.amount, money.currencyCode),
     currency: money.currencyCode,
     processedAt: node.processedAt

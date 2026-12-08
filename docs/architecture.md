@@ -99,7 +99,7 @@ Rules run after matching, upserting rows keyed by `(shop, type, subjectType, sub
 | --- | --- | --- |
 | `payout_variance` | payout | `reconStatus` is `variance` with `varianceMinor != 0` |
 | `unmatched_transaction` | balance_transaction | Line in a paid payout is `partial` or `unmatched` |
-| `missing_from_payout` | order_transaction | Successful `sale`/`capture` via gateway `shopify_payments`, `processedAt` older than `agingWindowDays`, and no balance transaction references it |
+| `missing_from_payout` | order_transaction | Successful, non-test `sale`/`capture` via gateway `shopify_payments`, `processedAt` older than `agingWindowDays`, and no balance transaction references it. Test-mode payments never reach a payout, so they are skipped |
 | `fee_anomaly` | balance_transaction | Matched `charge` whose `feeMinor` falls outside `amount * feePercentBps / 10000 + feeFixedMinor`, plus or minus `feeToleranceBps` of the amount |
 | `net_mismatch` | balance_transaction | Line's `amountMinor - feeMinor` differs from its `netMinor` (any payout status); `computedNetMinor` sums nets, so without this rule such a line could leave the variance at zero while the gross and fee totals do not add up |
 | `currency_mismatch` | balance_transaction | Line currency differs from its payout's currency |
@@ -343,8 +343,9 @@ Indexes: unique `(shop, shopifyGid)`; `(shop, payoutDate)`, `(shop, reconStatus)
 ### OrderTransaction
 `shop` + `shopifyGid` (unique together), `orderId` (FK -> Order.id, indexed), `kind` (`sale` |
 `capture` | `refund` | `void` | `authorization`), `status` (`success` | `failure` | `pending`
-| `error`), `gateway`, `amountMinor` (bigint), `currency`, `processedAt`. Index
-`(shop, gateway, processedAt)` for aging detection.
+| `error`), `gateway`, `amountMinor` (bigint), `currency`, `processedAt`, `test` (boolean,
+default false: Shopify Payments test mode, never paid out). Index `(shop, gateway,
+processedAt)` for aging detection.
 
 ### Refund
 `shop` + `shopifyGid` (unique together), `orderId` (FK -> Order.id, indexed), `amountMinor`

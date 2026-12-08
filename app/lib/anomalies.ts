@@ -67,6 +67,8 @@ export interface AgingCandidate {
   readonly processedAt: Date;
   /** Whether any balance transaction names this row as its source. */
   readonly referenced: boolean;
+  /** A test-mode payment: Shopify never pays it out, so it cannot age. */
+  readonly test: boolean;
 }
 
 export interface FeeBand {
@@ -222,7 +224,8 @@ export function payoutAnomalies(
 
 /**
  * Money that left the store through Shopify Payments and has not turned up in
- * any payout after the aging window. A row processed exactly on the boundary is
+ * any payout after the aging window. Test-mode payments are skipped: they
+ * never settle into a payout, so every one of them would otherwise be flagged. A row processed exactly on the boundary is
  * not yet aged; one minor step older is.
  */
 export function agingAnomalies(
@@ -236,6 +239,7 @@ export function agingAnomalies(
     .filter(
       (candidate) =>
         !candidate.referenced &&
+        !candidate.test &&
         candidate.status === "success" &&
         candidate.gateway === "shopify_payments" &&
         CAPTURING_KINDS.includes(candidate.kind) &&

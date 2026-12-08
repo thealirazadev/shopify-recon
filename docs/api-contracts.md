@@ -319,7 +319,7 @@ query OrdersDelta($first: Int!, $after: String, $query: String) {
         displayFinancialStatus
         totalPriceSet { shopMoney { amount currencyCode } }
         transactions(first: 50) {
-          id kind status gateway processedAt
+          id kind status gateway test processedAt
           amountSet { shopMoney { amount currencyCode } }
         }
         refunds(first: 50) {

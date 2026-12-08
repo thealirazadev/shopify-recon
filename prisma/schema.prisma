@@ -177,6 +177,8 @@ model OrderTransaction {
   processedAt DateTime
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  // Shopify Payments test mode: never paid out, so never aged.
+  test        Boolean  @default(false)
 
   @@unique([shop, shopifyGid])
   @@index([orderId])

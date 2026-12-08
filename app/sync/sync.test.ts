@@ -1022,6 +1022,58 @@ describe("reconciliation pass", () => {
     });
   });
 
+  it("does not flag a test-mode sale, which never reaches a payout", async () => {
+    const engine = await freshEngine();
+    const testOrder = {
+      ...ORDER_5999,
+      id: "gid://shopify/Order/5600",
+      name: "#1060",
+      updatedAt: "2026-07-23T17:00:00Z",
+      transactions: [
+        {
+          id: "gid://shopify/OrderTransaction/7600",
+          kind: "SALE",
+          status: "SUCCESS",
+          gateway: "shopify_payments",
+          test: true,
+          processedAt: "2026-07-20T10:00:00Z",
+          amountSet: { shopMoney: money("49.00") },
+        },
+      ],
+    };
+    const queries: string[] = [];
+
+    await syncWith(
+      engine,
+      makeStub({
+        OrdersDelta: (_variables, query) => {
+          queries.push(query);
+
+          return ok({
+            orders: {
+              edges: [{ node: ORDER_5001 }, { node: testOrder }],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          });
+        },
+      }),
+    );
+
+    // The flag only exists if the query asks for it.
+    expect(queries[0]).toMatch(/transactions\(first: \d+\) \{[^}]*\btest\b/);
+
+    const sale = await db.orderTransaction.findFirstOrThrow({
+      where: { shopifyGid: "gid://shopify/OrderTransaction/7600" },
+    });
+    const live = await db.orderTransaction.findFirstOrThrow({
+      where: { shopifyGid: "gid://shopify/OrderTransaction/7001" },
+    });
+
+    expect(sale.test).toBe(true);
+    expect(live.test).toBe(false);
+    expect(await db.discrepancy.count()).toBe(0);
+  });
+
   it("applies changed fee settings on the next pass", async () => {
     const engine = await freshEngine();
 

@@ -290,6 +290,7 @@ describe("agingAnomalies", () => {
       amountMinor: 10_000n,
       processedAt: new Date(CUTOFF.getTime() - 1),
       referenced: false,
+      test: false,
       ...overrides,
     };
   }
@@ -320,13 +321,15 @@ describe("agingAnomalies", () => {
     expect(agingAnomalies([candidate({ processedAt: CUTOFF })], SETTINGS, NOW)).toEqual([]);
   });
 
-  it("skips rows that are referenced, failed, off-gateway, or not captures", () => {
+  it("skips rows that are referenced, failed, off-gateway, not captures, or test-mode", () => {
     const skipped = [
       candidate({ id: "referenced", referenced: true }),
       candidate({ id: "failed", status: "failure" }),
       candidate({ id: "manual", gateway: "manual" }),
       candidate({ id: "refund", kind: "refund" }),
       candidate({ id: "authorization", kind: "authorization" }),
+      // Test-mode payments never settle into a real payout.
+      candidate({ id: "test-mode", test: true }),
     ];
 
     expect(agingAnomalies(skipped, SETTINGS, NOW)).toEqual([]);
