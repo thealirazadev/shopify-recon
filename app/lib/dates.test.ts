@@ -78,11 +78,39 @@ describe("shopDateRange", () => {
   });
 
   it("handles a zone whose DST gap sits at local midnight", () => {
-    // Chile springs forward at 00:00 local on 2026-09-06; midnight does not
-    // exist, so the day starts at 01:00 local (03:00 UTC).
+    // Chile springs forward at 00:00 local on 2026-09-06 (04:00 UTC, from
+    // UTC-4 to UTC-3); midnight does not exist, so the day starts at 01:00
+    // local, which is that same 04:00 UTC. 03:00 UTC is still 23:00 on the 5th.
     const range = shopDateRange("2026-09-06", "2026-09-06", "America/Santiago");
 
-    expect(range.start.toISOString()).toBe("2026-09-06T03:00:00.000Z");
+    expect(range.start.toISOString()).toBe("2026-09-06T04:00:00.000Z");
+    expect(payoutDate(range.start, "America/Santiago")).toBe("2026-09-06");
+  });
+
+  it("ends the day before a midnight DST gap at the gap", () => {
+    const range = shopDateRange("2026-09-05", "2026-09-05", "America/Santiago");
+
+    expect(range.endExclusive.toISOString()).toBe("2026-09-06T04:00:00.000Z");
+  });
+
+  it("brackets every day of a midnight-transition zone exactly", () => {
+    // Each zone moves its clocks at local midnight on these days.
+    const cases = [
+      ["America/Santiago", "2026-09-06"],
+      ["America/Santiago", "2026-04-05"],
+      ["Africa/Cairo", "2026-04-24"],
+      ["Asia/Beirut", "2026-03-29"],
+      ["America/Havana", "2026-03-08"],
+    ];
+
+    for (const [zone, day] of cases) {
+      const range = shopDateRange(day, day, zone);
+
+      expect(payoutDate(range.start, zone), `${zone} ${day} start`).toBe(day);
+      expect(payoutDate(new Date(range.start.getTime() - 1), zone), `${zone} ${day}`).not.toBe(day);
+      expect(payoutDate(new Date(range.endExclusive.getTime() - 1), zone)).toBe(day);
+      expect(payoutDate(range.endExclusive, zone), `${zone} ${day} end`).not.toBe(day);
+    }
   });
 
   it("brackets a fall-back day over its full 25 hours", () => {

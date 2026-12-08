@@ -109,10 +109,11 @@ unreadable recent orders would starve the missing orders behind them.
 `payoutDate` is a calendar date string derived once at sync time in the shop's IANA timezone,
 not converted from `issuedAt` at query time. Filters, grouping, and export period boundaries all
 need one stable shop-local date, and a stored column can be indexed. `shopDateRange` resolves a
-shop-local midnight to a UTC instant with two offset passes and no date library, because the
-offset depends on the instant being computed and one pass is wrong near a DST change. On a day
-whose local midnight does not exist (spring-forward in America/Santiago) the result is the first
-local moment that does. The shop's currency and timezone are re-read at the start of every run
+shop-local midnight to a UTC instant with no date library: midnight is read with the offset of the
+day before and with that of the day after, and the earliest reading that falls on the day wins.
+Iterating on the offset at the computed instant, as an earlier version did, lands an hour into
+the previous day when the clocks jump at midnight (America/Santiago, Africa/Cairo, Asia/Beirut).
+On a day whose local midnight does not exist the result is the first local moment that does. The shop's currency and timezone are re-read at the start of every run
 and a change is logged; a currency with no known exponent or an unusable timezone is refused
 rather than stored. Because the date is a pure function of the stored `issuedAt` and the zone, a
 timezone change re-dates every stored payout locally before the new zone is saved; if that is

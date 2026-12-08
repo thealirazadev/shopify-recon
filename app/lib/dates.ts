@@ -139,19 +139,26 @@ function parseShopDate(value: string): number {
 }
 
 /**
- * UTC instant of the first moment of a shop-local calendar day. Two passes
- * settle the offset, because the offset that applies depends on the instant
- * being computed. On a spring-forward day whose local midnight does not
- * exist, this lands on the first moment that does.
+ * UTC instant of the first moment of a shop-local calendar day. The offset in
+ * force at local midnight is either the one of the day before or the one of
+ * the day after, so midnight read with each of them is a candidate, and the
+ * earliest candidate that falls on the day is its start. On a fall-back day
+ * both can fall on it and the earlier one is midnight. On a day whose midnight
+ * does not exist (clocks jump forward at 00:00), only the one read with the
+ * old offset falls on the day, and it is the instant of the jump: the first
+ * moment the day has.
  */
 function startOfShopDay(utcMidnight: number, timeZone: string): Date {
-  let instant = utcMidnight;
+  const day = payoutDate(new Date(utcMidnight), "UTC");
+  const candidates = [utcMidnight - MS_PER_DAY, utcMidnight + MS_PER_DAY]
+    .map((probe) => utcMidnight - zoneOffsetMs(new Date(probe), timeZone))
+    .filter((instant) => payoutDate(new Date(instant), timeZone) === day);
 
-  for (let pass = 0; pass < 2; pass++) {
-    instant = utcMidnight - zoneOffsetMs(new Date(instant), timeZone);
+  if (candidates.length === 0) {
+    throw new InvalidShopDateError(day);
   }
 
-  return new Date(instant);
+  return new Date(Math.min(...candidates));
 }
 
 /** True for a real calendar date written as YYYY-MM-DD. */
