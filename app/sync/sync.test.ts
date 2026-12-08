@@ -1233,4 +1233,28 @@ describe("reconciliation pass", () => {
     expect(await db.balanceTransaction.count({ where: { matchReason: "no_source" } })).toBe(lines);
     expect(await db.discrepancy.count({ where: { type: "unmatched_transaction" } })).toBe(lines);
   });
+
+  it("gives the aging rule's queries an index to page through", async () => {
+    await freshEngine();
+
+    // Each page of aging candidates runs both queries. Answered by a scan, they
+    // re-read the shop's whole history on every page.
+    const plan = async (sql: string) =>
+      (await db.$queryRawUnsafe<{ detail: string }[]>(`EXPLAIN QUERY PLAN ${sql}`)).map(
+        (row) => row.detail,
+      );
+
+    const candidates = await plan(
+      `SELECT "id" FROM "OrderTransaction" WHERE "shop" = 'a' AND "gateway" = 'shopify_payments'
+       AND "status" = 'success' AND "test" = 0 AND "kind" IN ('sale', 'capture')
+       AND "processedAt" < 1 AND "id" > 'x' ORDER BY "id" ASC LIMIT 500`,
+    );
+    const referenced = await plan(
+      `SELECT DISTINCT "sourceOrderTransactionId" FROM "BalanceTransaction"
+       WHERE "shop" = 'a' AND "sourceOrderTransactionId" IN ('g1', 'g2')`,
+    );
+
+    expect(candidates.join(" ")).not.toMatch(/TEMP B-TREE FOR ORDER BY/);
+    expect(referenced.join(" ")).toMatch(/sourceOrderTransactionId_idx/);
+  });
 });

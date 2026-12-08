@@ -332,7 +332,7 @@ Indexes: unique `(shop, shopifyGid)`; `(shop, payoutDate)`, `(shop, reconStatus)
 | currency / transactionDate | string / datetime | |
 | amountMinor / feeMinor / netMinor | bigint | |
 | sourceType / sourceId | string, nullable | source object gid when Shopify provides one |
-| sourceOrderTransactionId | string, nullable | join key to OrderTransaction.shopifyGid |
+| sourceOrderTransactionId | string, nullable | join key to OrderTransaction.shopifyGid; `(shop, sourceOrderTransactionId)` indexed for aging detection |
 | associatedOrderGid | string, nullable | |
 | matchState | string, default `unmatched` | `matched` \| `partial` \| `unmatched`; `(shop, matchState)` indexed |
 | matchTargetType / matchTargetId | string, nullable | `order_transaction` \| `refund` \| `adjustment`; local counterpart row id |
@@ -347,8 +347,8 @@ Indexes: unique `(shop, shopifyGid)`; `(shop, payoutDate)`, `(shop, reconStatus)
 `shop` + `shopifyGid` (unique together), `orderId` (FK -> Order.id, indexed), `kind` (`sale` |
 `capture` | `refund` | `void` | `authorization`), `status` (`success` | `failure` | `pending`
 | `error`), `gateway`, `amountMinor` (bigint), `currency`, `processedAt`, `test` (boolean,
-default false: Shopify Payments test mode, never paid out). Index `(shop, gateway,
-processedAt)` for aging detection.
+default false: Shopify Payments test mode, never paid out). Indexes `(shop, gateway,
+processedAt)` and `(shop, gateway, id)`; aging detection pages its candidates by id.
 
 ### Refund
 `shop` + `shopifyGid` (unique together), `orderId` (FK -> Order.id, indexed), `amountMinor`

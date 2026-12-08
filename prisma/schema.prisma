@@ -140,6 +140,8 @@ model BalanceTransaction {
   @@unique([shop, shopifyGid])
   @@index([shop, payoutId])
   @@index([shop, matchState])
+  // The aging rule asks which order transactions any line names as its source.
+  @@index([shop, sourceOrderTransactionId])
 }
 
 model Order {
@@ -183,6 +185,8 @@ model OrderTransaction {
   @@unique([shop, shopifyGid])
   @@index([orderId])
   @@index([shop, gateway, processedAt])
+  // The aging rule pages its candidates by id.
+  @@index([shop, gateway, id])
 }
 
 model Refund {
