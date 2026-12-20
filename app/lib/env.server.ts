@@ -1,12 +1,12 @@
 // Fails fast at startup if a required environment variable is missing, per
 // docs/architecture.md's "Required environment variables" table.
+// RECON_POLL_MINUTES is optional: the poller falls back to 360 minutes.
 const REQUIRED_VARS = [
   "SHOPIFY_API_KEY",
   "SHOPIFY_API_SECRET",
   "SCOPES",
   "SHOPIFY_APP_URL",
   "DATABASE_URL",
-  "RECON_POLL_MINUTES",
 ] as const;
 
 export function assertRequiredEnv(): void {
