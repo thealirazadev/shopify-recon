@@ -395,6 +395,6 @@ SQLite via `DATABASE_URL` (the provider itself is set in `prisma/schema.prisma`)
 | `SCOPES` | `read_orders,read_shopify_payments_payouts` |
 | `SHOPIFY_APP_URL` | Public HTTPS base URL (tunnel in dev). |
 | `DATABASE_URL` | Prisma connection string for the SQLite file (for example `file:./dev.sqlite`). |
-| `RECON_POLL_MINUTES` | Poller interval per shop (default 360). |
+| `RECON_POLL_MINUTES` | Optional. Poller interval per shop (default 360). |
 
-All documented with dummies in `.env.example`; startup fails fast if any is missing.
+All documented with dummies in `.env.example`; startup fails fast if any required one is missing.
