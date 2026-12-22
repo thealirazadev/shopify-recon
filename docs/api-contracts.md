@@ -339,8 +339,9 @@ query OrdersDelta($first: Int!, $after: String, $query: String) {
 }
 ```
 
-`$query` is `"updated_at:>=<watermark minus 2 minutes>"`. `OrderById` (targeted fetch for
-`source_missing` charges) requests the same node fields via `node(id:)`.
+`$query` is `"updated_at:>='<watermark minus 2 minutes>'"`, with the instant quoted because `:`
+is special in Shopify's search syntax. `OrderById` (targeted fetch for `source_missing` charges)
+requests the same node fields via `node(id:)`.
 
 ### `ShopInfo` (bootstrap and per-sync check)
 

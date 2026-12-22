@@ -1258,3 +1258,25 @@ describe("reconciliation pass", () => {
     expect(referenced.join(" ")).toMatch(/sourceOrderTransactionId_idx/);
   });
 });
+
+describe("order delta filter", () => {
+  it("asks for orders updated since the rewound watermark, as a quoted date", async () => {
+    const engine = await freshEngine();
+    const first = makeStub();
+    const second = makeStub();
+
+    for (const stub of [first, second]) {
+      const runId = await claimOrThrow(engine, "poll");
+
+      await engine.executeRun(stub.execute, SHOP, runId, { sleep: noSleep });
+    }
+
+    const filters = [first, second].map(
+      (stub) => stub.calls.find((call) => call.operation === "OrdersDelta")?.variables.query,
+    );
+
+    // ORDER_5001 was updated at 16:05; the second run rewinds two minutes. Shopify's
+    // search syntax treats ":" as special and wants dates quoted.
+    expect(filters).toEqual([null, "updated_at:>='2026-07-23T16:03:00.000Z'"]);
+  });
+});

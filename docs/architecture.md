@@ -137,7 +137,7 @@ transaction is the only lock; exactly one app instance runs in production (launc
   stopping once past `watermark` minus a 3-day overlap; locally non-terminal payouts are also
   refreshed by node lookup so status flips to `paid`/`failed` are caught however old the payout.
 - `orders` - an `updated_at` watermark. Each run queries
-  `orders(query: "updated_at:>=<watermark minus 2 minutes>", sortKey: UPDATED_AT)` and pages
+  `orders(query: "updated_at:>='<watermark minus 2 minutes>'", sortKey: UPDATED_AT)` and pages
   forward; transactions and refunds come inline. Upserts make the overlap harmless.
 
 **Page commit rule.** Each page's upserts and its cursor advance commit in one database

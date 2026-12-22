@@ -320,12 +320,22 @@ export async function fetchMissingOrders(ctx: SyncContext): Promise<void> {
   }
 }
 
+/**
+ * The search filter for orders updated at or after `since`, or null for every
+ * order. The timestamp is quoted: `:` is a special character in Shopify's
+ * search syntax and date values must be quoted strings, so an unquoted ISO
+ * instant is not read as the bound and every run would page the whole history.
+ */
+export function ordersUpdatedSince(since: Date | null): string | null {
+  return since ? `updated_at:>='${since.toISOString()}'` : null;
+}
+
 export async function syncOrders(ctx: SyncContext): Promise<void> {
   const cursor = await db.syncCursor.findUnique({
     where: { shop_resource: { shop: ctx.shop, resource: "orders" } },
   });
   const since = cursor?.watermark ? new Date(cursor.watermark.getTime() - ORDER_OVERLAP_MS) : null;
-  const query = since ? `updated_at:>=${since.toISOString()}` : null;
+  const query = ordersUpdatedSince(since);
 
   let after: string | null = null;
 
